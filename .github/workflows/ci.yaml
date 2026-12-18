@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - main
+  # Weekly, so a new vulnerability in Go or a module fails govulncheck without a push.
+  schedule:
+    - cron: "23 5 * * 1"
 
 permissions:
   contents: read
