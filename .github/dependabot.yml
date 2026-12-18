@@ -1,0 +1,23 @@
+# Weekly updates for the SHA-pinned actions, the Go modules and the build image.
+# The golang tag in the Dockerfile carries the standard library, so its patch
+# bumps are security fixes; raise the go line in go.mod to match when merging.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go-modules:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
