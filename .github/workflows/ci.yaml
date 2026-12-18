@@ -33,6 +33,11 @@ jobs:
 
       - run: go test -race -count=1 ./...
 
+      # Fails on a vulnerability the code can reach, in a module or in the
+      # standard library of the Go version go.mod names.
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
   chart:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
