@@ -46,6 +46,11 @@ spec:
         - sh
         - -c
         - |
-          code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" --data '{}' "$URL")
+          # Retried for up to about two minutes: the test can start before the
+          # Service routes to a pod that just started, as on CI right after a
+          # reinstall, where one attempt was refused and another went unanswered.
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 \
+            --retry 15 --retry-delay 3 --retry-connrefused \
+            -H "Authorization: Bearer $TOKEN" --data '{}' "$URL")
           echo "POST {} with the release token: HTTP $code (want 400)"
           [ "$code" = 400 ]
