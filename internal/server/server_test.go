@@ -324,3 +324,36 @@ func TestConcurrentReports(t *testing.T) {
 		t.Fatalf("want %d devices, got %d", n, got)
 	}
 }
+
+// openServer is newServer that also hands back the store, so a test can close
+// the database under a running server.
+func openServer(t *testing.T, cfg Config) (http.Handler, *store.Store) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "fleet.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg.ReportToken = reportToken
+	return New(cfg, st, nil).Handler(), st
+}
+
+// The chart points the readiness probe at /readyz and the liveness probe at
+// /healthz: a lost database takes the pod out of the Service, it must not get
+// the container restarted.
+func TestProbesWhenTheDatabaseIsGone(t *testing.T) {
+	h, st := openServer(t, Config{})
+	for _, path := range []string{"/readyz", "/healthz"} {
+		if rec := do(t, h, "GET", path, "", ""); rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
+			t.Errorf("%s with the database open: want 200 ok, got %d %q", path, rec.Code, rec.Body)
+		}
+	}
+	st.Close()
+	rec := do(t, h, "GET", "/readyz", "", "")
+	if rec.Code != http.StatusServiceUnavailable || !strings.HasPrefix(rec.Body.String(), "database: ") {
+		t.Errorf("/readyz with the database closed: want 503 database: ..., got %d %q", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, "GET", "/healthz", "", ""); rec.Code != http.StatusOK {
+		t.Errorf("/healthz with the database closed: want 200, got %d", rec.Code)
+	}
+}
