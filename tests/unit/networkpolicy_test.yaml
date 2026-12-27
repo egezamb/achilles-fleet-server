@@ -1,0 +1,59 @@
+suite: NetworkPolicy
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: fleet
+  namespace: fleet
+tests:
+  - it: is off by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # The server only answers requests: with the policy on, it may open no connection at all.
+  - it: allows no egress unless the server builds the snapshot
+    set:
+      networkPolicy.enabled: true
+      vdb.enabled: true
+      vdb.configMap.name: fleet-vdb
+    asserts:
+      - equal:
+          path: spec.egress
+          value: []
+      - contains:
+          path: spec.policyTypes
+          content: Egress
+
+  - it: allows DNS and HTTPS out when it builds the snapshot from OSV
+    set:
+      networkPolicy.enabled: true
+      vdb.enabled: true
+      vdb.source: osv
+    asserts:
+      - equal:
+          path: spec.egress
+          value:
+            - ports:
+                - port: 53
+                  protocol: UDP
+                - port: 53
+                  protocol: TCP
+            - ports:
+                - port: 443
+                  protocol: TCP
+
+  - it: limits who may connect when from is set
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: ingress-nginx
+      - equal:
+          path: spec.ingress[0].ports
+          value:
+            - port: http
