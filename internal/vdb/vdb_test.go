@@ -1,8 +1,11 @@
 package vdb
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const good = `{"schema_version":1,"generated_at":1750598400,"products":{"chromium":[
@@ -67,5 +70,68 @@ func TestValidateAcceptsWhatTheMatcherAccepts(t *testing.T) {
 		if _, err := Validate([]byte(strings.Replace(good, c.from, c.to, 1))); err != nil {
 			t.Errorf("%s: rejected: %v", name, err)
 		}
+	}
+}
+
+// write puts body at path with a given mtime, so that two writes in the same
+// second are still told apart.
+func write(t *testing.T, path, body string, mtime time.Time) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func current(t *testing.T, f *File) string {
+	t.Helper()
+	b, _, err := f.Current()
+	if err != nil {
+		t.Fatalf("Current: %v", err)
+	}
+	return string(b)
+}
+
+// The file is rewritten in place by the refresh job: a new valid snapshot is
+// served on the next request, a broken one or a missing file keeps the last
+// good copy, and a later valid one is picked up again.
+func TestFileFollowsRewrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vdb.json")
+	t0 := time.Unix(1750598400, 0)
+	f := NewFile(path, 0)
+
+	if _, _, err := f.Current(); err != ErrUnavailable {
+		t.Fatalf("no file yet: want ErrUnavailable, got %v", err)
+	}
+
+	write(t, path, good, t0)
+	if got := current(t, f); got != good {
+		t.Fatalf("first load: got %q", got)
+	}
+
+	newer := strings.Replace(good, "CVE-2026-1234", "CVE-2026-5678", 1)
+	write(t, path, newer, t0.Add(time.Hour))
+	if got := current(t, f); got != newer {
+		t.Fatal("a valid rewrite was not picked up")
+	}
+
+	write(t, path, `{"products":{}}`, t0.Add(2*time.Hour))
+	if got := current(t, f); got != newer {
+		t.Fatal("a broken rewrite replaced the last good copy")
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := current(t, f); got != newer {
+		t.Fatal("a removed file took the last good copy away")
+	}
+
+	third := strings.Replace(good, "CVE-2026-1234", "CVE-2026-9999", 1)
+	write(t, path, third, t0.Add(3*time.Hour))
+	if got := current(t, f); got != third {
+		t.Fatal("a valid file after a broken one was not picked up")
 	}
 }
