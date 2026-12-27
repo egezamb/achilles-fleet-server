@@ -135,3 +135,9 @@ func TestFileFollowsRewrites(t *testing.T) {
 		t.Fatal("a valid file after a broken one was not picked up")
 	}
 }
+
+func TestValidateRejectsDataAfterTheObject(t *testing.T) {
+	if _, err := Validate([]byte(good + `{}`)); err == nil {
+		t.Error("accepted a second JSON value after the snapshot")
+	}
+}
