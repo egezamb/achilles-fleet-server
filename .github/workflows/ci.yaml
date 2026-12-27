@@ -55,6 +55,13 @@ jobs:
 
       - run: helm lint --strict charts/achilles-fleet-server
 
+      # Template unit tests (tests/unit, outside the chart so they are not packaged). The plugin's
+      # install hook downloads the release archive for this version and checks its checksum.
+      - name: helm unittest
+        run: |
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1 --verify=false
+          helm unittest charts/achilles-fleet-server -f '../../tests/unit/*_test.yaml'
+
       - name: Validate rendered manifests
         run: |
           curl -sSLo kubeconform.tgz https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz
