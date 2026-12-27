@@ -357,3 +357,18 @@ func TestProbesWhenTheDatabaseIsGone(t *testing.T) {
 		t.Errorf("/healthz with the database closed: want 200, got %d", rec.Code)
 	}
 }
+
+// A client that ranges over devices must not have to special-case null, and a
+// database error must not look like an empty fleet.
+func TestReadAPIEmptyAndFailing(t *testing.T) {
+	h, st := openServer(t, Config{ReadToken: readToken})
+	rec := do(t, h, "GET", "/v1/devices", readToken, "")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"devices":[]}` {
+		t.Errorf("empty inventory: want 200 {\"devices\":[]}, got %d %q", rec.Code, rec.Body)
+	}
+	st.Close()
+	rec = do(t, h, "GET", "/v1/devices", readToken, "")
+	if rec.Code != http.StatusInternalServerError || rec.Body.String() != "could not read the inventory\n" {
+		t.Errorf("database closed: want 500 could not read the inventory, got %d %q", rec.Code, rec.Body)
+	}
+}
