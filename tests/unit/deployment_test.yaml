@@ -1,0 +1,97 @@
+suite: Deployment
+templates:
+  - templates/deployment.yaml
+release:
+  name: fleet
+  namespace: fleet
+tests:
+  - it: serves no snapshot by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FLEET_VDB_FILE
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: vdb
+          any: true
+
+  - it: refuses a configMap source without a ConfigMap name
+    set:
+      vdb.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: vdb.source configMap needs vdb.configMap.name
+
+  # A directory mount, not subPath: kubelet only updates a ConfigMap mounted as a directory.
+  - it: reads the snapshot from a mounted ConfigMap
+    set:
+      vdb.enabled: true
+      vdb.configMap.name: fleet-vdb
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FLEET_VDB_FILE
+            value: /vdb/vdb-snapshot.json
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: vdb
+            mountPath: /vdb
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: vdb
+            configMap:
+              name: fleet-vdb
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FLEET_VDB_MAX_AGE
+            value: 336h
+
+  # On the data volume, so a restarted pod serves the last build before the next one finishes.
+  - it: builds the snapshot from OSV onto the data volume
+    set:
+      vdb.enabled: true
+      vdb.source: osv
+      vdb.osv.every: 12h
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FLEET_VDB_FILE
+            value: /data/vdb-snapshot.json
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FLEET_VDB_BUILD_EVERY
+            value: 12h
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: vdb
+          any: true
+
+  - it: leaves the read token out when the read API is off
+    set:
+      readApi.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FLEET_READ_TOKEN
+          any: true
+
+  - it: points the probes at /healthz and /readyz
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /healthz
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /readyz
