@@ -17,7 +17,7 @@ Errors are a one-line plain-text reason, because the agent shows the first 200 c
 
 ### Snapshots the agent would ignore are never served
 
-As of Achilles `7469522`, the agent's downloader caches any snapshot whose `products` map is not empty. Its matcher is stricter: every advisory needs `id`, `source`, `summary`, `aliases` and `references`, and `source` and `severity` must be known values. A snapshot with one advisory that misses `aliases`, or has `"severity": "moderate"`, is cached and reported as fine, and then the matcher drops all of it and silently goes back to the public feeds.
+The agent's matcher needs every advisory to have `id`, `source`, `summary`, `aliases` and `references`, with known values for `source` and `severity`. One advisory that misses `aliases`, or has `"severity": "moderate"`, makes it drop the whole snapshot and use the public feeds. Agents built before [achilles#29](https://github.com/crabnebula-dev/achilles/pull/29) (25 November 2026) don't notice: they cache such a snapshot and report it as fine. Later ones refuse it at download and show an error.
 
 So the server checks a snapshot against the matcher's rules before serving it. A file that fails is not served; if an update breaks a file that was good, the last good copy keeps being served and the error is logged. A snapshot older than `FLEET_VDB_MAX_AGE` (default 14 days, the agent's own default) is withheld with a 503: the agent only checks a snapshot's age when a download fails, so an old file served with a 200 would stay in use on every device.
 
