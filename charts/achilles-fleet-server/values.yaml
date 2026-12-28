@@ -18,7 +18,9 @@ tokens:
   # use existingSecret or set the tokens there.
   reportToken: ""
   # Token for GET /v1/vdb. Empty: agents use the report token, which is also
-  # what they fall back to when their own vdb_token is empty.
+  # what they fall back to when their own vdb_token is empty. Kept across
+  # upgrades like the others; to go back to the report token, also delete
+  # vdb-token from the Secret.
   vdbToken: ""
   # Token for GET /v1/devices. Generated like reportToken when readApi is on.
   readToken: ""
