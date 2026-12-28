@@ -1,12 +1,12 @@
 // Package vdb serves a trusted-host vulnerability snapshot to Achilles agents
 // (docs/vdb-snapshot-schema.md in crabnebula-dev/achilles).
 //
-// The agent caches whatever parses with a non-empty "products" map, but its
-// matcher (crates/cve/src/sources/snapshot.rs) needs every advisory to carry
-// id, source, summary, aliases and references, with a known source and
-// severity. If one advisory is off, the matcher drops the whole snapshot and
-// silently falls back to the public feeds. So a snapshot is checked against
-// the matcher's rules here, and one that fails is never served.
+// The agent's matcher (crates/cve/src/sources/snapshot.rs) needs every
+// advisory to carry id, source, summary, aliases and references, with a known
+// source and severity. If one advisory is off, the agent uses none of the
+// snapshot; before achilles#29 it did so without telling anyone. So a snapshot
+// is checked against the matcher's rules here, and one that fails is never
+// served.
 package vdb
 
 import (
