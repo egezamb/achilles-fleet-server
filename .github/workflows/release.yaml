@@ -1,8 +1,8 @@
 name: Release
 
 # On a tag vX.Y.Z: pushes the image and the chart to GitHub Container Registry
-# and signs both with keyless cosign. The tag must match the chart's
-# appVersion, so the chart's default image tag exists.
+# and signs both with keyless cosign. The tag must match the chart's version
+# and its appVersion, so the chart's default image tag exists.
 on:
   push:
     tags:
@@ -32,13 +32,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: The tag matches the chart's appVersion
+      - name: The tag matches the chart's version and appVersion
         id: version
         env:
           TAG: ${{ github.ref_name }}
         run: |
           app=$(sed -nE 's/^appVersion: *"?([^"]*)"?/\1/p' charts/achilles-fleet-server/Chart.yaml)
           test "v$app" = "$TAG" || { echo "tag $TAG but appVersion $app"; exit 1; }
+          # Pushing a version that exists would replace a published, signed chart.
+          chart=$(sed -nE 's/^version: *"?([^"]*)"?/\1/p' charts/achilles-fleet-server/Chart.yaml)
+          test "v$chart" = "$TAG" || { echo "tag $TAG but chart version $chart"; exit 1; }
           echo "app=$app" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
