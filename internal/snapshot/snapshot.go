@@ -104,7 +104,7 @@ func Convert(v osv.Vuln, ecosystem, name string) (Advisory, bool) {
 	}
 	var ranges []osv.Range
 	for _, a := range v.Affected {
-		if a.Package.Ecosystem == ecosystem && a.Package.Name == name {
+		if a.Package.Ecosystem == ecosystem && samePackage(ecosystem, a.Package.Name, name) {
 			ranges = append(ranges, a.Ranges...)
 		}
 	}
@@ -129,6 +129,15 @@ func Convert(v osv.Vuln, ecosystem, name string) (Advisory, bool) {
 		}
 	}
 	return a, true
+}
+
+// samePackage compares names the way the registry does. crates.io ignores
+// case, and OSV holds a tauri advisory under "Tauri"; npm does not.
+func samePackage(ecosystem, a, b string) bool {
+	if ecosystem == "crates.io" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // severity maps OSV's database_specific.severity as the agent's
