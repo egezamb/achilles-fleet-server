@@ -18,6 +18,12 @@ spec:
       {{- with .Values.networkPolicy.from }}
       from:
         {{- toYaml . | nindent 8 }}
+        # The helm test pod.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "afs.name" $ }}
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+              app.kubernetes.io/component: test
       {{- end }}
   {{- if include "afs.vdbFromOSV" . }}
   # Building the snapshot needs DNS and HTTPS to api.osv.dev, whose

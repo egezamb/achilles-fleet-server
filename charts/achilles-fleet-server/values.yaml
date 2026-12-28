@@ -94,6 +94,7 @@ networkPolicy:
   enabled: false
   # Who may connect. Empty allows every source, which agents on the internet
   # need when they come in through an ingress controller in another namespace.
+  # The helm test pod is added to whatever is listed here.
   from: []
 
 resources:

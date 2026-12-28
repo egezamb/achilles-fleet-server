@@ -107,6 +107,8 @@ jobs:
         run: |
           set -euo pipefail
           args=(charts/achilles-fleet-server -n fleet --set image.tag=ci --set image.pullPolicy=Never --set networkPolicy.enabled=true --wait --timeout 3m)
+          # Only an ingress controller may connect, so helm test passes only if the chart lets its pod in.
+          args+=(--set 'networkPolicy.from[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=ingress-nginx')
           token() { kubectl -n fleet get secret fleet-achilles-fleet-server -o jsonpath='{.data.report-token}' | base64 -d; }
           helm install fleet "${args[@]}" --create-namespace
           helm test fleet -n fleet --logs
