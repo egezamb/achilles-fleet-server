@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -355,6 +356,46 @@ func TestProbesWhenTheDatabaseIsGone(t *testing.T) {
 	}
 	if rec := do(t, h, "GET", "/healthz", "", ""); rec.Code != http.StatusOK {
 		t.Errorf("/healthz with the database closed: want 200, got %d", rec.Code)
+	}
+}
+
+// Once devices are on the wire the status is already 200, so the only way to
+// tell the client that the list is incomplete is to break the transfer.
+func TestReadAPIBreaksTheTransferWhenItFailsHalfway(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fleet.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	h := New(Config{ReportToken: reportToken, ReadToken: readToken}, st, nil).Handler()
+	older := strings.Replace(strings.Replace(docReport(t), "1750598400", "1750500000", 1), "f1e2d3c4", "a0a0a0a0", 1)
+	for _, body := range []string{docReport(t), older} {
+		if rec := do(t, h, "POST", "/v1/reports", reportToken, body); rec.Code != http.StatusNoContent {
+			t.Fatalf("POST: %d %s", rec.Code, rec.Body)
+		}
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// The older device comes second in the list.
+	if _, err := db.Exec(`UPDATE apps SET runtimes = '{' WHERE device_id LIKE 'a0a0a0a0%'`); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	req, _ := http.NewRequest("GET", srv.URL+"/v1/devices", nil)
+	req.Header.Set("Authorization", "Bearer "+readToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return // cut before the headers were flushed, which the client sees too
+	}
+	defer resp.Body.Close()
+	if b, err := io.ReadAll(resp.Body); err == nil {
+		t.Fatalf("the client got a complete %d response: %s", resp.StatusCode, b)
 	}
 }
 

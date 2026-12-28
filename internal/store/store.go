@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS apps (
 	runtimes       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS apps_device ON apps(device_id);
+-- The order EachDevice reads in. Without it SQLite sorts the whole inventory
+-- before the first row.
+CREATE INDEX IF NOT EXISTS devices_newest ON devices(generated_at DESC, id);
 `
 
 type Store struct {
@@ -141,61 +144,61 @@ type Device struct {
 	Apps        []report.App `json:"apps"`
 }
 
-// Devices lists every device, optionally only those in one fleet, newest
-// report first.
-func (s *Store) Devices(ctx context.Context, fleetID string) ([]Device, error) {
-	q := `SELECT id, fleet_id, hostname, os, arch, app_version, generated_at, received_at FROM devices`
-	args := []any{}
-	if fleetID != "" {
-		q += ` WHERE fleet_id = ?`
-		args = append(args, fleetID)
-	}
-	q += ` ORDER BY generated_at DESC, id`
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	var out []Device
-	index := map[string]int{}
-	for rows.Next() {
-		var d Device
-		if err := rows.Scan(&d.ID, &d.FleetID, &d.Hostname, &d.OS, &d.Arch, &d.AppVersion, &d.GeneratedAt, &d.ReceivedAt); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		d.Apps = []report.App{}
-		index[d.ID] = len(out)
-		out = append(out, d)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+// eachDevice is one statement, so a report stored during the walk cannot show
+// up as a device's old fields with its new apps.
+const eachDevice = `
+	SELECT d.id, d.fleet_id, d.hostname, d.os, d.arch, d.app_version, d.generated_at, d.received_at,
+		a.name, a.bundle_id, a.bundle_version, a.framework, a.runtimes
+	FROM devices d LEFT JOIN apps a ON a.device_id = d.id
+	WHERE ?1 = '' OR d.fleet_id = ?1
+	ORDER BY d.generated_at DESC, d.id, a.rowid`
 
-	apps, err := s.db.QueryContext(ctx, `SELECT device_id, name, bundle_id, bundle_version, framework, runtimes FROM apps ORDER BY rowid`)
+// EachDevice calls fn for every device, optionally only those in one fleet,
+// newest report first. It holds one device at a time, because a fleet's whole
+// inventory can be larger than the memory the server is given. An error from
+// fn ends the walk and is returned.
+func (s *Store) EachDevice(ctx context.Context, fleetID string, fn func(Device) error) error {
+	rows, err := s.db.QueryContext(ctx, eachDevice, fleetID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer apps.Close()
-	for apps.Next() {
+	defer rows.Close()
+
+	var cur Device
+	for rows.Next() {
 		var (
-			dev, fw, rt               string
-			name, bundleID, bundleVer sql.NullString
+			d                                 Device
+			name, bundleID, bundleVer, fw, rt sql.NullString
 		)
-		if err := apps.Scan(&dev, &name, &bundleID, &bundleVer, &fw, &rt); err != nil {
-			return nil, err
+		if err := rows.Scan(&d.ID, &d.FleetID, &d.Hostname, &d.OS, &d.Arch, &d.AppVersion, &d.GeneratedAt, &d.ReceivedAt,
+			&name, &bundleID, &bundleVer, &fw, &rt); err != nil {
+			return err
 		}
-		i, ok := index[dev]
-		if !ok {
-			continue // filtered out by fleet
+		if d.ID != cur.ID {
+			if cur.ID != "" {
+				if err := fn(cur); err != nil {
+					return err
+				}
+			}
+			cur = d
+			cur.Apps = []report.App{}
 		}
-		a := report.App{Framework: fw, Name: ptr(name), BundleID: ptr(bundleID), BundleVersion: ptr(bundleVer)}
-		if err := json.Unmarshal([]byte(rt), &a.Runtimes); err != nil {
-			return nil, fmt.Errorf("device %s: runtimes: %w", dev, err)
+		if !fw.Valid {
+			continue // a device without apps: the join has one row of nulls
 		}
-		out[i].Apps = append(out[i].Apps, a)
+		a := report.App{Framework: fw.String, Name: ptr(name), BundleID: ptr(bundleID), BundleVersion: ptr(bundleVer)}
+		if err := json.Unmarshal([]byte(rt.String), &a.Runtimes); err != nil {
+			return fmt.Errorf("device %s: runtimes: %w", d.ID, err)
+		}
+		cur.Apps = append(cur.Apps, a)
 	}
-	return out, apps.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if cur.ID == "" {
+		return nil
+	}
+	return fn(cur)
 }
 
 func ptr(n sql.NullString) *string {
