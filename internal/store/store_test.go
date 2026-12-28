@@ -1,0 +1,116 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egezamb/achilles-fleet-server/internal/report"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	st, err := Open(filepath.Join(t.TempDir(), "fleet.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// save stores a report of the device with one app per name.
+func save(t *testing.T, st *Store, id, fleet string, generatedAt int64, apps ...string) {
+	t.Helper()
+	r := &report.Report{SchemaVersion: 1, GeneratedAt: generatedAt, FleetID: fleet}
+	r.Device.ID = id
+	for _, name := range apps {
+		r.Apps = append(r.Apps, report.App{Name: &name, Framework: "electron", Runtimes: map[string]string{"electron": "39.0.0"}})
+	}
+	if out, err := st.Save(context.Background(), r, time.Unix(generatedAt, 0)); err != nil || out != Stored {
+		t.Fatalf("save %s: %v %v", id, out, err)
+	}
+}
+
+// walk lists what EachDevice hands out, as "id:app,app".
+func walk(t *testing.T, st *Store, fleet string) string {
+	t.Helper()
+	var got []string
+	err := st.EachDevice(context.Background(), fleet, func(d Device) error {
+		if d.Apps == nil {
+			t.Errorf("device %s: apps is nil, which is null in JSON", d.ID)
+		}
+		var apps []string
+		for _, a := range d.Apps {
+			apps = append(apps, *a.Name)
+		}
+		got = append(got, d.ID+":"+strings.Join(apps, ","))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(got, " ")
+}
+
+func TestEachDeviceOrder(t *testing.T) {
+	st := open(t)
+	save(t, st, "old", "a", 100, "z", "y")
+	save(t, st, "tie-2", "b", 200, "x")
+	save(t, st, "tie-1", "a", 200, "c", "a", "b")
+	save(t, st, "no-apps", "a", 300)
+
+	// Newest report first, then by id; apps in the order the agent sent them.
+	if got, want := walk(t, st, ""), "no-apps: tie-1:c,a,b tie-2:x old:z,y"; got != want {
+		t.Errorf("all fleets:\n got %s\nwant %s", got, want)
+	}
+	if got, want := walk(t, st, "a"), "no-apps: tie-1:c,a,b old:z,y"; got != want {
+		t.Errorf("fleet a:\n got %s\nwant %s", got, want)
+	}
+	if got := walk(t, st, "nobody"); got != "" {
+		t.Errorf("unknown fleet: got %s", got)
+	}
+}
+
+func TestEachDeviceStopsWhenTheCallbackFails(t *testing.T) {
+	st := open(t)
+	for _, id := range []string{"1", "2", "3"} {
+		save(t, st, id, "a", 100, "app")
+	}
+	stop, calls := errors.New("stop"), 0
+	err := st.EachDevice(context.Background(), "", func(Device) error {
+		calls++
+		return stop
+	})
+	if !errors.Is(err, stop) || calls != 1 {
+		t.Fatalf("want the callback's error after 1 call, got %v after %d", err, calls)
+	}
+}
+
+// Sorting the devices would make SQLite read the whole inventory before the
+// first one, which is the memory EachDevice exists to save. Sorting the last
+// term only, the apps of one device, is fine.
+func TestEachDeviceReadsInIndexOrder(t *testing.T) {
+	st := open(t)
+	rows, err := st.db.Query("EXPLAIN QUERY PLAN "+eachDevice, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	p := strings.Join(plan, "; ")
+	if !strings.Contains(p, "SCAN d USING INDEX devices_newest") ||
+		strings.Contains(strings.ReplaceAll(p, "FOR LAST TERM OF ORDER BY", ""), "ORDER BY") {
+		t.Fatalf("the devices are sorted, not read in index order: %s", p)
+	}
+}

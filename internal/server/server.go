@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -147,17 +148,38 @@ func (s *Server) getDevices(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "missing or wrong bearer token")
 		return
 	}
-	devices, err := s.store.Devices(r.Context(), r.URL.Query().Get("fleet_id"))
+	// Written device by device: the whole list of a large fleet does not fit
+	// in the memory the chart gives the server.
+	sep := `{"devices":[`
+	err := s.store.EachDevice(r.Context(), r.URL.Query().Get("fleet_id"), func(d store.Device) error {
+		b, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := io.WriteString(w, sep); err != nil {
+			return err
+		}
+		sep = ","
+		_, err = w.Write(b)
+		return err
+	})
+	started := sep == ","
 	if err != nil {
 		slog.Error("list devices", "err", err)
+		if started {
+			// The 200 is already sent. Cut the connection, so the client sees
+			// a failed transfer and not a shorter fleet.
+			panic(http.ErrAbortHandler)
+		}
 		fail(w, http.StatusInternalServerError, "could not read the inventory")
 		return
 	}
-	if devices == nil {
-		devices = []store.Device{}
+	if !started {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, sep)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"devices": devices})
+	io.WriteString(w, "]}\n")
 }
 
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
