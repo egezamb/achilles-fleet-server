@@ -27,7 +27,7 @@ So the server checks a snapshot against the matcher's rules before serving it. A
 fleet-server build-vdb -o vdb.json    # or set FLEET_VDB_FILE
 ```
 
-It asks OSV for every advisory of the three products Achilles itself looks up in OSV: `electron` (npm), `tauri` (crates.io) and `react_native` (npm). It then checks the snapshot with the same rules the server applies before serving, and replaces the file atomically only if it passes; a failed build leaves the old file in place. On 18 November 2026 it wrote 88 advisories (electron 79, tauri 8, react_native 1), 77 KB, which fits in the chart's ConfigMap.
+It asks OSV for every advisory of the three products Achilles itself looks up in OSV: `electron` (npm), `tauri` (crates.io) and `react_native` (npm). It then checks the snapshot with the same rules the server applies before serving, and replaces the file atomically only if it passes; a failed build leaves the old file in place. On 28 December 2026 it wrote 89 advisories (electron 79, tauri 9, react_native 1), 77 KB, which fits in the chart's ConfigMap.
 
 Three things to know before you serve it:
 

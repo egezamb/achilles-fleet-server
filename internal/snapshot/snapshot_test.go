@@ -123,6 +123,21 @@ func TestConvertSkipsWithdrawnAndOtherPackages(t *testing.T) {
 	}
 }
 
+// OSV answers a query for tauri with GHSA-q9wv-22m9-vhqh, whose package is
+// "Tauri". crates.io treats the two as one crate; npm has packages that differ
+// only in case.
+func TestConvertMatchesCrateNamesInAnyCase(t *testing.T) {
+	v := record("GHSA-q9wv-22m9-vhqh", semverRange(ev("introduced", "0"), ev("fixed", "1.0.7")))
+	v.Affected[0].Package.Ecosystem, v.Affected[0].Package.Name = "crates.io", "Tauri"
+	if a, ok := Convert(v, "crates.io", "tauri"); !ok || str(a.FixedIn) != "1.0.7" {
+		t.Errorf("crates.io Tauri for tauri: ok %v, fixed_in %s, want 1.0.7", ok, str(a.FixedIn))
+	}
+	v.Affected[0].Package.Ecosystem, v.Affected[0].Package.Name = "npm", "Electron"
+	if _, ok := Convert(v, "npm", "electron"); ok {
+		t.Error("npm Electron was taken for electron")
+	}
+}
+
 func TestBuildWritesASnapshotTheServerServes(t *testing.T) {
 	full := record("GHSA-2", semverRange(ev("introduced", "0"), ev("fixed", "1.0.0")))
 	full.Aliases = []string{"CVE-2026-1"}
