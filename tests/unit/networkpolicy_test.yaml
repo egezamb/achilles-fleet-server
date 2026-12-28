@@ -42,6 +42,14 @@ tests:
                 - port: 443
                   protocol: TCP
 
+  # Any entry in from would turn "everyone" into "only these".
+  - it: lets everyone connect when from is empty
+    set:
+      networkPolicy.enabled: true
+    asserts:
+      - notExists:
+          path: spec.ingress[0].from
+
   - it: limits who may connect when from is set
     set:
       networkPolicy.enabled: true
@@ -50,9 +58,18 @@ tests:
             matchLabels:
               kubernetes.io/metadata.name: ingress-nginx
     asserts:
+      # The second source is the helm test pod, which would fail on a healthy release.
       - equal:
-          path: spec.ingress[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
-          value: ingress-nginx
+          path: spec.ingress[0].from
+          value:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: ingress-nginx
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: achilles-fleet-server
+                  app.kubernetes.io/instance: fleet
+                  app.kubernetes.io/component: test
       - equal:
           path: spec.ingress[0].ports
           value:
