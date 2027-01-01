@@ -141,7 +141,9 @@ func (s *Store) Count(ctx context.Context) (devices, lastReceived int64, err err
 
 // Forget deletes the devices whose last report arrived before the cutoff, with
 // their apps, and returns how many there were. It goes by arrival and not by
-// generated_at, so a device with a slow clock that still reports is kept.
+// generated_at, so a clock that is always slow does not matter. A device whose
+// clock went back since its stored report has its reports dropped as stale; it is
+// forgotten here and stored again with its next one.
 func (s *Store) Forget(ctx context.Context, before time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE received_at < ?`, before.Unix())
 	if err != nil {
