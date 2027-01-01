@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egezamb/achilles-fleet-server/internal/store"
 	"github.com/egezamb/achilles-fleet-server/internal/vdb"
 )
 
@@ -63,11 +65,12 @@ func TestFindingsMatchTheInventory(t *testing.T) {
 		}
 		var lines []string
 		for _, f := range out.Findings {
-			var ids []string
-			for _, a := range f.Advisories {
-				ids = append(ids, a.ID)
+			lines = append(lines, fmt.Sprintf("%s %s on %d (%s): %s", f.Runtime.Runtime, f.Version, f.Devices, strings.Join(f.AppNames, ","), strings.Join(f.Advisories, ",")))
+			for _, id := range f.Advisories {
+				if !slices.ContainsFunc(out.Advisories[f.Product], func(a vdb.Advisory) bool { return a.ID == id }) {
+					t.Errorf("%s names %s, which is not in advisories.%s", f.Version, id, f.Product)
+				}
 			}
-			lines = append(lines, fmt.Sprintf("%s %s on %d (%s): %s", f.Runtime.Runtime, f.Version, f.Devices, strings.Join(f.AppNames, ","), strings.Join(ids, ",")))
 		}
 		for _, r := range out.NotCovered {
 			lines = append(lines, fmt.Sprintf("not covered: %s %s on %d", r.Runtime, r.Version, r.Devices))
@@ -86,12 +89,50 @@ not covered: node 22.9.0 on 1`
 	if got != want {
 		t.Errorf("all fleets:\n%s\nwant:\n%s", got, want)
 	}
+	if len(out.Advisories["electron"]) != 4 || len(out.Advisories["chromium"]) != 1 {
+		t.Errorf("advisories = %+v, want each one once", out.Advisories)
+	}
 	if strings.Join(out.Products, ",") != "chromium,electron" || out.SnapshotGeneratedAt == 0 {
 		t.Errorf("products = %v, generated at %d", out.Products, out.SnapshotGeneratedAt)
 	}
 
 	if _, got := get("?fleet_id=b"); strings.Contains(got, "35.1.0") || !strings.Contains(got, "electron 37.6.0 on 1") {
 		t.Errorf("fleet b:\n%s", got)
+	}
+}
+
+// A report token is on every device, so what one report can make the server
+// answer must stay bounded, and a cut list must say so.
+func TestFindingsStayBounded(t *testing.T) {
+	h := newServer(t, Config{ReadToken: readToken}, vdb.NewFile(snapshotFile(t, time.Now()), 0))
+	var apps []string
+	for i := range maxRows + 7 {
+		apps = append(apps, fmt.Sprintf(`{"name":"App %d","framework":"electron","runtimes":{"electron":"1.0.%d","node":"1.0.%d","chromium":"1.0"}}`, i, i, i))
+	}
+	apps = append(apps, `{"name":"App 1","framework":"electron","runtimes":{"chromium":"1.0"}}`)
+	if rec := do(t, h, "POST", "/v1/reports", reportToken, reportOf("1", "a", strings.Join(apps, ","))); rec.Code/100 != 2 {
+		t.Fatalf("POST: %d %s", rec.Code, rec.Body)
+	}
+	var out Findings
+	if err := json.Unmarshal(do(t, h, "GET", "/v1/findings", readToken, "").Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	// 507 electron versions and one of chromium are findings, 507 of node are not covered.
+	if len(out.Findings) != maxRows || len(out.NotCovered) != maxRows || out.Omitted != 8+7 {
+		t.Errorf("%d findings, %d not covered, %d omitted", len(out.Findings), len(out.NotCovered), out.Omitted)
+	}
+	if len(out.Advisories["electron"]) != 4 {
+		t.Errorf("%d electron advisories, want each of the 4 once", len(out.Advisories["electron"]))
+	}
+
+	// The names are cut too, and counted without repeats.
+	only := do(t, h, "GET", "/v1/findings?fleet_id=b", readToken, "").Body.String()
+	if !strings.Contains(only, `"omitted":0`) {
+		t.Errorf("another fleet: %s", only)
+	}
+	used := findings([]store.Usage{{Runtime: "electron", Version: "1.0", Apps: 30, Names: []string{"Slack"}, NameCount: 1}}, map[string][]vdb.Advisory{"electron": {{ID: "E"}}})
+	if f := used.Findings[0]; f.AppNameCount != 1 || len(f.AppNames) != 1 {
+		t.Errorf("one app on thirty devices: %d of %d names", len(f.AppNames), f.AppNameCount)
 	}
 }
 
