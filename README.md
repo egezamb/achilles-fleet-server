@@ -10,8 +10,13 @@ Achilles can run as a background fleet agent: every few hours it inventories the
 |---|---|---|
 | `POST /v1/reports` | report token | Stores the latest inventory of each device. A report generated earlier than the stored one (a late retry) is acknowledged and dropped. |
 | `GET /v1/vdb` | VDB token, or the report token if none is set | Serves the snapshot file. |
-| `GET /v1/devices[?fleet_id=…]` | read token | Every device with its apps and runtime versions. Off unless a read token is set. The chart sets one, but its ingress exposes only the two agent endpoints. |
+| `GET /` | none for the page, read token for its data | The inventory page (below). |
+| `GET /v1/findings[?fleet_id=…]` | read token | The runtime versions in the fleet with a known advisory, worst first, with the devices and apps on each. |
+| `GET /v1/devices[?fleet_id=…&device_id=…&runtime=…&version=…]` | read token | Devices with their apps and runtime versions. With `runtime`, only the devices and apps that embed it. |
+| `GET /v1/devices/summary[?fleet_id=…]` | read token | The devices with a count of apps instead of the list. |
 | `GET /healthz`, `GET /readyz` | none | Liveness; readiness checks the database. |
+
+The page and the read API are off unless a read token is set. The chart sets one, but its ingress exposes only the two agent endpoints.
 
 Errors are a one-line plain-text reason, because the agent shows the first 200 characters of a failed response to the user.
 
@@ -20,6 +25,15 @@ Errors are a one-line plain-text reason, because the agent shows the first 200 c
 The agent's matcher needs every advisory to have `id`, `source`, `summary`, `aliases` and `references`, with known values for `source` and `severity`. One advisory that misses `aliases`, or has `"severity": "moderate"`, makes it drop the whole snapshot and use the public feeds. Agents built before [achilles#29](https://github.com/crabnebula-dev/achilles/pull/29) (25 November 2026) don't notice: they cache such a snapshot and report it as fine. Later ones refuse it at download and show an error.
 
 So the server checks a snapshot against the matcher's rules before serving it. A file that fails is not served; if an update breaks a file that was good, the last good copy keeps being served and the error is logged. A snapshot older than `FLEET_VDB_MAX_AGE` (default 14 days, the agent's own default) is withheld with a 503: the agent only checks a snapshot's age when a download fails, so an old file served with a 200 would stay in use on every device.
+
+### Which devices run something vulnerable
+
+`GET /` shows the runtimes in the fleet that have a known advisory, the apps that embed them, and every device with its last report. It asks for the read token, keeps it until the tab is closed, and loads nothing from other hosts.
+
+The server finds them by matching the inventory against the snapshot it serves, so this needs one (`FLEET_VDB_FILE`). The rule is the agent's own: an advisory applies when the version is below `fixed_in`, or when there is no known fix, and CEF is looked up as the Chromium build it embeds. Two things to know when you compare it with a device:
+
+- **Runtimes the snapshot does not cover are listed as not checked.** On those the device asks the public feeds itself, so it can show advisories the server does not know.
+- **The server can list a few more.** The agent also reads the advisory's text, and drops one that names another operating system or, when `fixed_in` is missing, a version already passed. The server uses the structured fields only.
 
 ## Building a snapshot
 
@@ -62,7 +76,7 @@ In Achilles, open **Settings → Fleet reporting**, set the collector URL to `ht
 |---|---|---|
 | `FLEET_REPORT_TOKEN` | (required) | |
 | `FLEET_VDB_TOKEN` | the report token | |
-| `FLEET_READ_TOKEN` | unset: read API off | |
+| `FLEET_READ_TOKEN` | unset: page and read API off | |
 | `FLEET_VDB_FILE` | unset: `/v1/vdb` off | Re-read when the file changes. |
 | `FLEET_VDB_MAX_AGE` | `336h` | Go duration. `0` serves any age. |
 | `FLEET_VDB_BUILD_EVERY` | unset: never | Build `FLEET_VDB_FILE` from OSV at start and then this often. Keep it below the max age. |
@@ -88,7 +102,7 @@ kubectl -n fleet get secret fleet-achilles-fleet-server -o jsonpath='{.data.repo
 
 ## Tested
 
-- `go test ./...`: the request examples from both Achilles docs, token checks, late, future-dated and replaced reports, clipped fields, concurrent writes, the body limit, the probes and the read API with the database gone, a snapshot file that is rewritten, broken or removed under the server, and every snapshot rule the agent's matcher applies. The edge cases of those rules (nulls, repeated fields, key case, floats) were checked against serde_json in Achilles' `cve` crate. Seventeen mutants of the server, each removing one rule, are all caught.
+- `go test ./...`: the request examples from both Achilles docs, token checks, late, future-dated and replaced reports, clipped fields, concurrent writes, the body limit, the probes and the read API with the database gone, the agent's own cases for comparing versions and reading a CEF version, the findings of a small fleet, a snapshot file that is rewritten, broken or removed under the server, and every snapshot rule the agent's matcher applies. The edge cases of those rules (nulls, repeated fields, key case, floats) were checked against serde_json in Achilles' `cve` crate. Seventeen mutants of the server, each removing one rule, are all caught.
 - `helm unittest charts/achilles-fleet-server -f '../../tests/unit/*_test.yaml'`: tokens kept from the cluster on upgrade, where the snapshot is read from, and the NetworkPolicy's egress.
 - CI runs the tests with `-race`, `helm lint --strict`, the chart unit tests, kubeconform for Kubernetes 1.29 and 1.34, and on kind installs the chart with an image built from the commit: `helm test`, an upgrade, and an uninstall and reinstall that must keep the report token. It then switches the release to `vdb.source=osv` with the NetworkPolicy on and fetches the snapshot the server built.
 - On kind (Kubernetes 1.37, Helm 4.3): install, `helm test`, upgrade, uninstall and reinstall keep the token and the inventory; a broken ConfigMap update keeps the last good snapshot in service; a stale snapshot gets a 503. Removing the token `lookup` or the `keep` policy from the chart makes the token change on upgrade or reinstall.
@@ -97,7 +111,6 @@ kubectl -n fleet get secret fleet-achilles-fleet-server -o jsonpath='{.data.repo
 ## Not yet
 
 - Snapshots from NVD and EUVD, for the products Achilles looks up there (chromium, node, deno and the rest). `build-vdb` covers the OSV products only.
-- A web page for the inventory. The read API returns JSON.
 - Postgres, for more than one replica.
 
 ## License
