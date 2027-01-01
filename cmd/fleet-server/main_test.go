@@ -20,7 +20,7 @@ func TestConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.listen != ":8080" || c.db != "fleet.db" || c.server.MaxBody != 8<<20 || c.vdbMaxAge != 14*24*time.Hour || c.buildEvery != 0 {
+	if c.listen != ":8080" || c.db != "fleet.db" || c.server.MaxBody != 8<<20 || c.vdbMaxAge != 14*24*time.Hour || c.buildEvery != 0 || c.retention != 0 {
 		t.Errorf("defaults = %+v", c)
 	}
 	// Each of these is off until it is set.
@@ -32,13 +32,13 @@ func TestConfigDefaults(t *testing.T) {
 func TestConfigFromTheEnvironment(t *testing.T) {
 	c, err := load(t, map[string]string{
 		"FLEET_LISTEN": "127.0.0.1:9000", "FLEET_DB": "/data/f.db", "FLEET_MAX_BODY": "1024", "FLEET_READ_TOKEN": "read", "FLEET_VDB_TOKEN": "vdb",
-		"FLEET_VDB_FILE": "/data/vdb.json", "FLEET_VDB_MAX_AGE": "0", "FLEET_VDB_BUILD_EVERY": "12h",
+		"FLEET_VDB_FILE": "/data/vdb.json", "FLEET_VDB_MAX_AGE": "0", "FLEET_VDB_BUILD_EVERY": "12h", "FLEET_RETENTION": "2160h",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.listen != "127.0.0.1:9000" || c.db != "/data/f.db" || c.server.MaxBody != 1024 || c.server.ReadToken != "read" ||
-		c.server.VDBToken != "vdb" || c.vdbFile != "/data/vdb.json" || c.vdbMaxAge != 0 || c.buildEvery != 12*time.Hour {
+		c.server.VDBToken != "vdb" || c.vdbFile != "/data/vdb.json" || c.vdbMaxAge != 0 || c.buildEvery != 12*time.Hour || c.retention != 90*24*time.Hour {
 		t.Errorf("config = %+v", c)
 	}
 }
@@ -51,6 +51,7 @@ func TestConfigRefusesWhatItCannotUse(t *testing.T) {
 		"FLEET_MAX_BODY":        {"8MB", "0", "-1"},
 		"FLEET_VDB_MAX_AGE":     {"14d", "two weeks"},
 		"FLEET_VDB_BUILD_EVERY": {"1d", "0s", "-24h"},
+		"FLEET_RETENTION":       {"90d", "90m", "-2160h"},
 	} {
 		for _, v := range values {
 			if _, err := load(t, map[string]string{key: v, "FLEET_VDB_FILE": "vdb.json"}); err == nil || !strings.Contains(err.Error(), key) {
