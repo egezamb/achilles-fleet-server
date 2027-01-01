@@ -219,6 +219,9 @@ type File struct {
 	size    int64
 	body    []byte
 	info    Info
+	// products holds the advisories of body. It is replaced, never changed, on
+	// a reload, so callers may read it without the lock.
+	products map[string][]Advisory
 }
 
 func NewFile(path string, maxAge time.Duration) *File {
@@ -235,14 +238,34 @@ var ErrUnavailable = errors.New("no valid snapshot")
 func (f *File) Current() ([]byte, Info, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.reload()
-	if f.body == nil {
-		return nil, Info{}, ErrUnavailable
-	}
-	if f.maxAge > 0 && f.now().Sub(f.info.GeneratedAt) > f.maxAge {
-		return nil, f.info, fmt.Errorf("%w: generated %s, older than %s", ErrUnavailable, f.info.GeneratedAt.Format(time.RFC3339), f.maxAge)
+	if err := f.check(); err != nil {
+		return nil, f.info, err
 	}
 	return f.body, f.info, nil
+}
+
+// Advisories returns the advisories of the snapshot Current serves, by
+// product, and fails when Current does: the devices do not match against a
+// withheld snapshot either.
+func (f *File) Advisories() (map[string][]Advisory, Info, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.check(); err != nil {
+		return nil, f.info, err
+	}
+	return f.products, f.info, nil
+}
+
+// check reloads the file if it changed and says why there is nothing to serve.
+func (f *File) check() error {
+	f.reload()
+	if f.body == nil {
+		return ErrUnavailable
+	}
+	if f.maxAge > 0 && f.now().Sub(f.info.GeneratedAt) > f.maxAge {
+		return fmt.Errorf("%w: generated %s, older than %s", ErrUnavailable, f.info.GeneratedAt.Format(time.RFC3339), f.maxAge)
+	}
+	return nil
 }
 
 func (f *File) reload() {
@@ -263,11 +286,11 @@ func (f *File) reload() {
 		return
 	}
 	f.modTime, f.size = st.ModTime(), st.Size()
-	info, err := Validate(b)
+	info, products, err := parse(b)
 	if err != nil {
 		slog.Error("vdb snapshot rejected, the agent would ignore it", "path", f.path, "err", err)
 		return
 	}
-	f.body, f.info = b, info
+	f.body, f.info, f.products = b, info, products
 	slog.Info("vdb snapshot loaded", "path", f.path, "generated_at", info.GeneratedAt, "products", info.Products, "advisories", info.Advisories)
 }
