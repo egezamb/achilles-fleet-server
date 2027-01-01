@@ -202,7 +202,7 @@ func TestWriteKeepsTheOldFileWhenTheNewSnapshotIsRefused(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	empty := Snapshot{SchemaVersion: 1, GeneratedAt: time.Now().Unix(), Products: map[string][]Advisory{}}
+	empty := Snapshot{SchemaVersion: 1, GeneratedAt: time.Now().Unix(), Products: map[string][]vdb.Advisory{}}
 	if _, err := Write(path, empty); err == nil {
 		t.Fatal("wrote a snapshot with no products")
 	}
