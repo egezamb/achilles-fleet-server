@@ -7,7 +7,7 @@
 //	FLEET_DB            SQLite database path (default fleet.db)
 //	FLEET_REPORT_TOKEN  bearer token agents report with (required)
 //	FLEET_VDB_TOKEN     bearer token for the snapshot (default: the report token)
-//	FLEET_READ_TOKEN    bearer token for GET /v1/devices (unset: endpoint off)
+//	FLEET_READ_TOKEN    bearer token for the inventory page and the read API (unset: off)
 //	FLEET_VDB_FILE      snapshot to serve at GET /v1/vdb (unset: endpoint off)
 //	FLEET_VDB_MAX_AGE   withhold a snapshot older than this (default 336h, the agent's own default)
 //	FLEET_VDB_BUILD_EVERY  build FLEET_VDB_FILE from OSV at start and then this often (unset: never)

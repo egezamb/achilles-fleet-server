@@ -22,9 +22,11 @@ tokens:
   # upgrades like the others; to go back to the report token, also delete
   # vdb-token from the Secret.
   vdbToken: ""
-  # Token for GET /v1/devices. Generated like reportToken when readApi is on.
+  # Token for the inventory page and the read API. Generated like reportToken when readApi is on.
   readToken: ""
 
+# The inventory page at / and the read API it uses: /v1/devices and
+# /v1/findings. With it off, those paths answer 404.
 readApi:
   enabled: true
 
