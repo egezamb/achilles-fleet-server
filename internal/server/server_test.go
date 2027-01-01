@@ -173,6 +173,24 @@ func TestDevicesFilterByFleet(t *testing.T) {
 	}
 }
 
+// The follow-up to a finding: which devices run it, and in which app.
+func TestDevicesFilterByRuntime(t *testing.T) {
+	h := newServer(t, Config{ReadToken: readToken}, nil)
+	if rec := do(t, h, "POST", "/v1/reports", reportToken, docReport(t)); rec.Code/100 != 2 {
+		t.Fatalf("POST: %d %s", rec.Code, rec.Body)
+	}
+	if got := devices(t, h, "?runtime=electron&version=37.6.0"); len(got) != 1 || len(got[0].Apps) != 1 {
+		t.Errorf("electron 37.6.0: %+v, want the one app that embeds it", got)
+	}
+	if got := devices(t, h, "?runtime=electron&version=1.0.0"); len(got) != 0 {
+		t.Errorf("electron 1.0.0: %+v, want no device", got)
+	}
+	// Ignoring the version would answer with the whole fleet.
+	if rec := do(t, h, "GET", "/v1/devices?version=37.6.0", readToken, ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("version without runtime: %d, want 400", rec.Code)
+	}
+}
+
 func TestReadAPI(t *testing.T) {
 	if rec := do(t, newServer(t, Config{}, nil), "GET", "/v1/devices", readToken, ""); rec.Code != http.StatusNotFound {
 		t.Errorf("no read token configured: want 404, got %d", rec.Code)

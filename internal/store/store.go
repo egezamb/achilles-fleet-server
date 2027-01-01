@@ -151,15 +151,24 @@ const eachDevice = `
 	SELECT d.id, d.fleet_id, d.hostname, d.os, d.arch, d.app_version, d.generated_at, d.received_at,
 		a.name, a.bundle_id, a.bundle_version, a.framework, a.runtimes
 	FROM devices d LEFT JOIN apps a ON a.device_id = d.id
-	WHERE ?1 = '' OR d.fleet_id = ?1
+		AND (?2 = '' OR EXISTS (SELECT 1 FROM json_each(a.runtimes) r WHERE r.key = ?2 AND (?3 = '' OR r.value = ?3)))
+	WHERE (?1 = '' OR d.fleet_id = ?1) AND (?2 = '' OR a.device_id IS NOT NULL)
 	ORDER BY d.generated_at DESC, d.id, a.rowid`
 
-// EachDevice calls fn for every device, optionally only those in one fleet,
-// newest report first. It holds one device at a time, because a fleet's whole
+// Filter narrows EachDevice. Its zero value is every device with every app.
+type Filter struct {
+	FleetID string
+	// Runtime keeps the apps that embed it, at Version if that is set, and the
+	// devices that have one. Version alone does nothing.
+	Runtime, Version string
+}
+
+// EachDevice calls fn for every device the filter lets through, newest report
+// first. It holds one device at a time, because a fleet's whole
 // inventory can be larger than the memory the server is given. An error from
 // fn ends the walk and is returned.
-func (s *Store) EachDevice(ctx context.Context, fleetID string, fn func(Device) error) error {
-	rows, err := s.db.QueryContext(ctx, eachDevice, fleetID)
+func (s *Store) EachDevice(ctx context.Context, f Filter, fn func(Device) error) error {
+	rows, err := s.db.QueryContext(ctx, eachDevice, f.FleetID, f.Runtime, f.Version)
 	if err != nil {
 		return err
 	}

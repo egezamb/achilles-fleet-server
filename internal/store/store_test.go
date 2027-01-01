@@ -38,8 +38,13 @@ func save(t *testing.T, st *Store, id, fleet string, generatedAt int64, apps ...
 // walk lists what EachDevice hands out, as "id:app,app".
 func walk(t *testing.T, st *Store, fleet string) string {
 	t.Helper()
+	return walkFilter(t, st, Filter{FleetID: fleet})
+}
+
+func walkFilter(t *testing.T, st *Store, f Filter) string {
+	t.Helper()
 	var got []string
-	err := st.EachDevice(context.Background(), fleet, func(d Device) error {
+	err := st.EachDevice(context.Background(), f, func(d Device) error {
 		if d.Apps == nil {
 			t.Errorf("device %s: apps is nil, which is null in JSON", d.ID)
 		}
@@ -81,7 +86,7 @@ func TestEachDeviceStopsWhenTheCallbackFails(t *testing.T) {
 		save(t, st, id, "a", 100, "app")
 	}
 	stop, calls := errors.New("stop"), 0
-	err := st.EachDevice(context.Background(), "", func(Device) error {
+	err := st.EachDevice(context.Background(), Filter{}, func(Device) error {
 		calls++
 		return stop
 	})
@@ -95,7 +100,7 @@ func TestEachDeviceStopsWhenTheCallbackFails(t *testing.T) {
 // term only, the apps of one device, is fine.
 func TestEachDeviceReadsInIndexOrder(t *testing.T) {
 	st := open(t)
-	rows, err := st.db.Query("EXPLAIN QUERY PLAN "+eachDevice, "")
+	rows, err := st.db.Query("EXPLAIN QUERY PLAN "+eachDevice, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +164,44 @@ func TestRuntimesCountsDevicesAndApps(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("fleet %q:\n got %+v\nwant %+v", fleet, got, want)
+		}
+	}
+}
+
+func TestEachDeviceByRuntime(t *testing.T) {
+	st := open(t)
+	name := func(s string) *string { return &s }
+	app := func(n, runtime, version string) report.App {
+		return report.App{Name: name(n), Framework: "electron", Runtimes: map[string]string{runtime: version}}
+	}
+	for i, d := range []struct {
+		id, fleet string
+		apps      []report.App
+	}{
+		{"1", "a", []report.App{app("slack", "electron", "37.6.0"), app("code", "electron", "39.0.0"), app("term", "node", "37.6.0")}},
+		{"2", "b", []report.App{app("slack", "electron", "37.6.0")}},
+		{"3", "a", []report.App{app("safari", "webkit", "26.5")}},
+		{"4", "a", nil},
+	} {
+		r := &report.Report{SchemaVersion: 1, GeneratedAt: int64(100 - i), FleetID: d.fleet, Apps: d.apps}
+		r.Device.ID = d.id
+		if _, err := st.Save(context.Background(), r, time.Unix(100, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		f    Filter
+		want string
+	}{
+		{Filter{}, "1:slack,code,term 2:slack 3:safari 4:"},
+		{Filter{Runtime: "electron"}, "1:slack,code 2:slack"},
+		{Filter{Runtime: "electron", Version: "37.6.0"}, "1:slack 2:slack"},
+		{Filter{FleetID: "a", Runtime: "electron", Version: "37.6.0"}, "1:slack"},
+		{Filter{Runtime: "electron", Version: "37.6"}, ""},
+		{Filter{Runtime: "electron' OR 1=1 --"}, ""},
+	} {
+		if got := walkFilter(t, st, c.f); got != c.want {
+			t.Errorf("%+v:\n got %s\nwant %s", c.f, got, c.want)
 		}
 	}
 }

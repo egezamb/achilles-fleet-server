@@ -159,10 +159,16 @@ func (s *Server) getDevices(w http.ResponseWriter, r *http.Request) {
 	if !s.mayRead(w, r) {
 		return
 	}
+	q := r.URL.Query()
+	filter := store.Filter{FleetID: q.Get("fleet_id"), Runtime: q.Get("runtime"), Version: q.Get("version")}
+	if filter.Version != "" && filter.Runtime == "" {
+		fail(w, http.StatusBadRequest, "version needs a runtime, as in ?runtime=electron&version=37.6.0")
+		return
+	}
 	// Written device by device: the whole list of a large fleet does not fit
 	// in the memory the chart gives the server.
 	sep := `{"devices":[`
-	err := s.store.EachDevice(r.Context(), r.URL.Query().Get("fleet_id"), func(d store.Device) error {
+	err := s.store.EachDevice(r.Context(), filter, func(d store.Device) error {
 		b, err := json.Marshal(d)
 		if err != nil {
 			return err
