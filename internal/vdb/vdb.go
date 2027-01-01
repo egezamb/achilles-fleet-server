@@ -34,98 +34,133 @@ type Info struct {
 	Advisories  int
 }
 
+// Advisory is the agent's cve::advisory::Advisory. aliases and references
+// are never null: the agent's matcher drops the whole snapshot if one is.
+type Advisory struct {
+	ID         string   `json:"id"`
+	Source     string   `json:"source"`
+	Summary    string   `json:"summary"`
+	Severity   *string  `json:"severity"`
+	FixedIn    *string  `json:"fixed_in"`
+	Aliases    []string `json:"aliases"`
+	Published  *string  `json:"published"`
+	References []string `json:"references"`
+}
+
 // Validate checks a snapshot the way the agent's matcher will read it.
 func Validate(b []byte) (Info, error) {
+	info, _, err := parse(b)
+	return info, err
+}
+
+// parse is Validate that also returns the advisories by product, read from the
+// same fields the checks saw: encoding/json would also take "ID" for id.
+func parse(b []byte) (Info, map[string][]Advisory, error) {
 	top, err := object(b, "schema_version", "generated_at", "products")
 	if err != nil {
-		return Info{}, fmt.Errorf("not a snapshot: %w", err)
+		return Info{}, nil, fmt.Errorf("not a snapshot: %w", err)
 	}
 	if v, ok := top["schema_version"]; ok {
 		var n uint32
 		if err := strict(v, &n); err != nil {
-			return Info{}, fmt.Errorf("schema_version: %w", err)
+			return Info{}, nil, fmt.Errorf("schema_version: %w", err)
 		}
 		if n != 1 {
-			return Info{}, fmt.Errorf("schema_version %d is not supported (want 1)", n)
+			return Info{}, nil, fmt.Errorf("schema_version %d is not supported (want 1)", n)
 		}
 	}
 	var generated uint64
 	if v, ok := top["generated_at"]; !ok || strict(v, &generated) != nil || generated == 0 {
 		// The agent defaults a missing value to 0, which makes the cached copy
 		// count as stale at once and get deleted on the first failed refresh.
-		return Info{}, errors.New("generated_at is missing or not a positive unix time")
+		return Info{}, nil, errors.New("generated_at is missing or not a positive unix time")
 	}
 	var products map[string]json.RawMessage
 	if v, ok := top["products"]; ok {
 		if err := strict(v, &products); err != nil {
-			return Info{}, fmt.Errorf("products: %w", err)
+			return Info{}, nil, fmt.Errorf("products: %w", err)
 		}
 	}
 	if len(products) == 0 {
-		return Info{}, errors.New("products is empty; the agent rejects such a snapshot")
+		return Info{}, nil, errors.New("products is empty; the agent rejects such a snapshot")
 	}
+	byProduct := make(map[string][]Advisory, len(products))
 	info := Info{GeneratedAt: time.Unix(int64(generated), 0).UTC(), Products: len(products)}
 	for product, raw := range products {
 		var list []json.RawMessage
 		if err := strict(raw, &list); err != nil {
-			return Info{}, fmt.Errorf("products.%s: want a list: %w", product, err)
+			return Info{}, nil, fmt.Errorf("products.%s: want a list: %w", product, err)
 		}
-		for i, adv := range list {
-			if err := validateAdvisory(adv); err != nil {
-				return Info{}, fmt.Errorf("products.%s[%d]: %w", product, i, err)
+		advisories := make([]Advisory, len(list))
+		for i, raw := range list {
+			if advisories[i], err = parseAdvisory(raw); err != nil {
+				return Info{}, nil, fmt.Errorf("products.%s[%d]: %w", product, i, err)
 			}
 		}
+		byProduct[product] = advisories
 		info.Advisories += len(list)
 	}
-	return info, nil
+	return info, byProduct, nil
 }
 
-func validateAdvisory(raw json.RawMessage) error {
+func parseAdvisory(raw json.RawMessage) (Advisory, error) {
+	var a Advisory
 	f, err := object(raw, "id", "source", "summary", "severity", "fixed_in", "aliases", "published", "references")
 	if err != nil {
-		return err
+		return a, err
 	}
-	var s string
-	for _, k := range []string{"id", "source", "summary"} {
-		v, ok := f[k]
+	for _, field := range []struct {
+		key string
+		dst *string
+	}{{"id", &a.ID}, {"source", &a.Source}, {"summary", &a.Summary}} {
+		v, ok := f[field.key]
 		if !ok {
-			return fmt.Errorf("missing %s", k)
+			return a, fmt.Errorf("missing %s", field.key)
 		}
-		if err := strict(v, &s); err != nil {
-			return fmt.Errorf("%s: %w", k, err)
-		}
-		if k == "source" && !sources[s] {
-			return fmt.Errorf("source %q is not one of osv, nvd, euvd, ghsa", s)
+		if err := strict(v, field.dst); err != nil {
+			return a, fmt.Errorf("%s: %w", field.key, err)
 		}
 	}
-	for _, k := range []string{"aliases", "references"} {
-		v, ok := f[k]
+	if !sources[a.Source] {
+		return a, fmt.Errorf("source %q is not one of osv, nvd, euvd, ghsa", a.Source)
+	}
+	for _, field := range []struct {
+		key string
+		dst *[]string
+	}{{"aliases", &a.Aliases}, {"references", &a.References}} {
+		v, ok := f[field.key]
 		if !ok {
-			return fmt.Errorf("missing %s (use [] when there are none)", k)
+			return a, fmt.Errorf("missing %s (use [] when there are none)", field.key)
 		}
 		var l []json.RawMessage
 		if err := strict(v, &l); err != nil {
-			return fmt.Errorf("%s: want a list of strings: %w", k, err)
+			return a, fmt.Errorf("%s: want a list of strings: %w", field.key, err)
 		}
-		for _, e := range l {
-			if err := strict(e, &s); err != nil {
-				return fmt.Errorf("%s: want a list of strings: %w", k, err)
+		*field.dst = make([]string, len(l))
+		for i, e := range l {
+			if err := strict(e, &(*field.dst)[i]); err != nil {
+				return a, fmt.Errorf("%s: want a list of strings: %w", field.key, err)
 			}
 		}
 	}
-	for _, k := range []string{"severity", "fixed_in", "published"} {
-		v, ok := f[k]
+	for _, field := range []struct {
+		key string
+		dst **string
+	}{{"severity", &a.Severity}, {"fixed_in", &a.FixedIn}, {"published", &a.Published}} {
+		v, ok := f[field.key]
 		if !ok || string(v) == "null" {
 			continue // Option<T>: absent and null both mean None
 		}
+		var s string
 		if err := strict(v, &s); err != nil {
-			return fmt.Errorf("%s: want a string or null: %w", k, err)
+			return a, fmt.Errorf("%s: want a string or null: %w", field.key, err)
 		}
-		if k == "severity" && !severities[s] {
-			return fmt.Errorf("severity %q is not one of low, medium, high, critical", s)
-		}
+		*field.dst = &s
 	}
-	return nil
+	if a.Severity != nil && !severities[*a.Severity] {
+		return a, fmt.Errorf("severity %q is not one of low, medium, high, critical", *a.Severity)
+	}
+	return a, nil
 }
 
 // strict decodes v into dst but, unlike encoding/json, refuses null: serde

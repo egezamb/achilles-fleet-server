@@ -35,25 +35,12 @@ var Products = []Product{
 	{Key: "react_native", Ecosystem: "npm", Name: "react-native"},
 }
 
-// Advisory is the agent's cve::advisory::Advisory. aliases and references
-// are never null: the agent's matcher drops the whole snapshot if one is.
-type Advisory struct {
-	ID         string   `json:"id"`
-	Source     string   `json:"source"`
-	Summary    string   `json:"summary"`
-	Severity   *string  `json:"severity"`
-	FixedIn    *string  `json:"fixed_in"`
-	Aliases    []string `json:"aliases"`
-	Published  *string  `json:"published"`
-	References []string `json:"references"`
-}
-
 // Snapshot is the file the server serves at /v1/vdb.
 type Snapshot struct {
-	SchemaVersion  int                   `json:"schema_version"`
-	GeneratedAt    int64                 `json:"generated_at"`
-	GeneratedAtISO string                `json:"generated_at_iso"`
-	Products       map[string][]Advisory `json:"products"`
+	SchemaVersion  int                       `json:"schema_version"`
+	GeneratedAt    int64                     `json:"generated_at"`
+	GeneratedAtISO string                    `json:"generated_at_iso"`
+	Products       map[string][]vdb.Advisory `json:"products"`
 }
 
 // Fetcher returns every OSV record for a package; osv.Client.Package is one.
@@ -67,14 +54,14 @@ func Build(ctx context.Context, fetch Fetcher, products []Product, now time.Time
 		SchemaVersion:  1,
 		GeneratedAt:    now.Unix(),
 		GeneratedAtISO: now.UTC().Format(time.RFC3339),
-		Products:       map[string][]Advisory{},
+		Products:       map[string][]vdb.Advisory{},
 	}
 	for _, p := range products {
 		vulns, err := fetch(ctx, p.Ecosystem, p.Name)
 		if err != nil {
 			return Snapshot{}, err
 		}
-		list := []Advisory{}
+		list := []vdb.Advisory{}
 		for _, v := range vulns {
 			if a, ok := Convert(v, p.Ecosystem, p.Name); ok {
 				list = append(list, a)
@@ -98,9 +85,9 @@ func Build(ctx context.Context, fetch Fetcher, products []Product, now time.Time
 // reported, at the cost of also reporting older lines that got the fix. When
 // a range has no fix, or a fix cannot be compared, fixed_in is null and the
 // advisory applies to every version.
-func Convert(v osv.Vuln, ecosystem, name string) (Advisory, bool) {
+func Convert(v osv.Vuln, ecosystem, name string) (vdb.Advisory, bool) {
 	if v.Withdrawn != "" {
-		return Advisory{}, false
+		return vdb.Advisory{}, false
 	}
 	var ranges []osv.Range
 	for _, a := range v.Affected {
@@ -109,9 +96,9 @@ func Convert(v osv.Vuln, ecosystem, name string) (Advisory, bool) {
 		}
 	}
 	if len(ranges) == 0 {
-		return Advisory{}, false
+		return vdb.Advisory{}, false
 	}
-	a := Advisory{
+	a := vdb.Advisory{
 		ID:         v.ID,
 		Source:     "osv",
 		Summary:    v.Summary,
