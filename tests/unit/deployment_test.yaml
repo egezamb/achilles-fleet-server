@@ -95,3 +95,29 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet.path
           value: /readyz
+
+  - it: keeps every device by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FLEET_RETENTION
+          any: true
+
+  - it: passes the retention on
+    set:
+      retention: 2160h
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FLEET_RETENTION
+            value: 2160h
+
+  # Days are not a Go duration: refused here and not by a crash-looping pod.
+  - it: refuses a retention in days
+    set:
+      retention: 90d
+    asserts:
+      - failedTemplate:
+          errorPattern: retention

@@ -55,6 +55,11 @@ vdb:
   # copy under their own max-age rule instead of matching stale data.
   maxAge: 336h
 
+# Delete a device that has not reported for this long, as a Go duration of at
+# least 24h (2160h is 90 days). Empty keeps every device, also wiped and
+# retired ones. A device that reports again is stored again.
+retention: ""
+
 # Largest report accepted, in bytes.
 maxBodyBytes: 8388608
 
@@ -98,6 +103,17 @@ networkPolicy:
   # need when they come in through an ingress controller in another namespace.
   # The helm test pod is added to whatever is listed here.
   from: []
+
+# GET /metrics is always served on the HTTP port, without a token: it holds
+# counts and no names, and the ingress above does not route it.
+metrics:
+  # Needs the Prometheus Operator. With networkPolicy.from set, add Prometheus
+  # to it too.
+  serviceMonitor:
+    enabled: false
+    interval: 1m
+    # Labels your Prometheus selects ServiceMonitors by.
+    labels: {}
 
 resources:
   requests:
