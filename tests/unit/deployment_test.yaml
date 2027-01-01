@@ -114,10 +114,17 @@ tests:
             name: FLEET_RETENTION
             value: 2160h
 
-  # Days are not a Go duration: refused here and not by a crash-looping pod.
+  # The server exits on these; refused here, the running pod is left alone.
   - it: refuses a retention in days
     set:
       retention: 90d
+    asserts:
+      - failedTemplate:
+          errorPattern: retention
+
+  - it: refuses a retention under a day
+    set:
+      retention: 12h
     asserts:
       - failedTemplate:
           errorPattern: retention

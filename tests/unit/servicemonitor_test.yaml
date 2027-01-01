@@ -13,6 +13,15 @@ tests:
       - hasDocuments:
           count: 0
 
+  # What `helm upgrade --reuse-values` from a release without metrics passes.
+  - it: renders without the metrics values
+    template: templates/servicemonitor.yaml
+    set:
+      metrics: null
+    asserts:
+      - hasDocuments:
+          count: 0
+
   - it: scrapes /metrics on the Service's port
     set:
       metrics.serviceMonitor.enabled: true
