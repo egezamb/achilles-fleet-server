@@ -152,12 +152,13 @@ const eachDevice = `
 		a.name, a.bundle_id, a.bundle_version, a.framework, a.runtimes
 	FROM devices d LEFT JOIN apps a ON a.device_id = d.id
 		AND (?2 = '' OR EXISTS (SELECT 1 FROM json_each(a.runtimes) r WHERE r.key = ?2 AND (?3 = '' OR r.value = ?3)))
-	WHERE (?1 = '' OR d.fleet_id = ?1) AND (?2 = '' OR a.device_id IS NOT NULL)
+	WHERE (?1 = '' OR d.fleet_id = ?1) AND (?2 = '' OR a.device_id IS NOT NULL) AND (?4 = '' OR d.id = ?4)
 	ORDER BY d.generated_at DESC, d.id, a.rowid`
 
 // Filter narrows EachDevice. Its zero value is every device with every app.
 type Filter struct {
-	FleetID string
+	FleetID  string
+	DeviceID string
 	// Runtime keeps the apps that embed it, at Version if that is set, and the
 	// devices that have one. Version alone does nothing.
 	Runtime, Version string
@@ -168,7 +169,7 @@ type Filter struct {
 // inventory can be larger than the memory the server is given. An error from
 // fn ends the walk and is returned.
 func (s *Store) EachDevice(ctx context.Context, f Filter, fn func(Device) error) error {
-	rows, err := s.db.QueryContext(ctx, eachDevice, f.FleetID, f.Runtime, f.Version)
+	rows, err := s.db.QueryContext(ctx, eachDevice, f.FleetID, f.Runtime, f.Version, f.DeviceID)
 	if err != nil {
 		return err
 	}
@@ -209,6 +210,42 @@ func (s *Store) EachDevice(ctx context.Context, f Filter, fn func(Device) error)
 		return nil
 	}
 	return fn(cur)
+}
+
+// Summary is a device without its apps.
+type Summary struct {
+	ID          string `json:"id"`
+	FleetID     string `json:"fleet_id"`
+	Hostname    string `json:"hostname"`
+	OS          string `json:"os"`
+	Arch        string `json:"arch"`
+	AppVersion  string `json:"app_version"`
+	GeneratedAt int64  `json:"generated_at"`
+	ReceivedAt  int64  `json:"received_at"`
+	AppCount    int    `json:"app_count"`
+}
+
+// Summaries lists the devices, optionally of one fleet, newest report first.
+// A device is under 1 KB here, where its apps can take 100.
+func (s *Store) Summaries(ctx context.Context, fleetID string) ([]Summary, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, fleet_id, hostname, os, arch, app_version, generated_at, received_at,
+			(SELECT count(*) FROM apps WHERE device_id = devices.id)
+		FROM devices WHERE ?1 = '' OR fleet_id = ?1
+		ORDER BY generated_at DESC, id`, fleetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Summary{}
+	for rows.Next() {
+		var d Summary
+		if err := rows.Scan(&d.ID, &d.FleetID, &d.Hostname, &d.OS, &d.Arch, &d.AppVersion, &d.GeneratedAt, &d.ReceivedAt, &d.AppCount); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 func ptr(n sql.NullString) *string {

@@ -53,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/reports", s.postReport)
 	mux.HandleFunc("GET /v1/vdb", s.getVDB)
 	mux.HandleFunc("GET /v1/devices", s.getDevices)
+	mux.HandleFunc("GET /v1/devices/summary", s.getSummary)
 	mux.HandleFunc("GET /v1/findings", s.getFindings)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /readyz", s.ready)
@@ -160,7 +161,7 @@ func (s *Server) getDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	filter := store.Filter{FleetID: q.Get("fleet_id"), Runtime: q.Get("runtime"), Version: q.Get("version")}
+	filter := store.Filter{FleetID: q.Get("fleet_id"), DeviceID: q.Get("device_id"), Runtime: q.Get("runtime"), Version: q.Get("version")}
 	if filter.Version != "" && filter.Runtime == "" {
 		fail(w, http.StatusBadRequest, "version needs a runtime, as in ?runtime=electron&version=37.6.0")
 		return
@@ -197,6 +198,24 @@ func (s *Server) getDevices(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, sep)
 	}
 	io.WriteString(w, "]}\n")
+}
+
+// getSummary lists the devices without their apps, for a client that shows the
+// whole fleet and opens one device at a time.
+func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
+	if !s.mayRead(w, r) {
+		return
+	}
+	list, err := s.store.Summaries(r.Context(), r.URL.Query().Get("fleet_id"))
+	if err != nil {
+		slog.Error("list device summaries", "err", err)
+		fail(w, http.StatusInternalServerError, "could not read the inventory")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(map[string]any{"devices": list}); err != nil {
+		slog.Warn("write device summaries", "err", err)
+	}
 }
 
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
