@@ -57,7 +57,7 @@ Or, with the chart, build the file yourself and put it in the ConfigMap the rele
 ```sh
 fleet-server build-vdb -o vdb.json
 kubectl -n fleet create configmap fleet-vdb --from-file=vdb-snapshot.json=vdb.json --dry-run=client -o yaml | kubectl apply -f -
-helm upgrade fleet oci://ghcr.io/egezamb/charts/achilles-fleet-server -n fleet --reuse-values \
+helm upgrade fleet oci://ghcr.io/egezamb/charts/achilles-fleet-server -n fleet --reset-then-reuse-values \
   --set vdb.enabled=true --set vdb.configMap.name=fleet-vdb    # once
 ```
 
@@ -81,7 +81,7 @@ In Achilles, open **Settings → Fleet reporting**, set the collector URL to `ht
 | `FLEET_VDB_FILE` | unset: `/v1/vdb` off | Re-read when the file changes. |
 | `FLEET_VDB_MAX_AGE` | `336h` | Go duration. `0` serves any age. |
 | `FLEET_VDB_BUILD_EVERY` | unset: never | Build `FLEET_VDB_FILE` from OSV at start and then this often. Keep it below the max age. |
-| `FLEET_RETENTION` | unset: never | Delete a device that has not reported for this long, at least `24h` (`2160h` is 90 days). The first check is a day after the start, so an outage of the server does not count against the devices. |
+| `FLEET_RETENTION` | unset: never | Delete a device that has not reported for this long, at least `24h` (`2160h` is 90 days). The first check is a day after the start, so time the server was not running does not count. An ingress or network outage longer than this does. |
 | `FLEET_DB` | `fleet.db` (`/data/fleet.db` in the image) | SQLite file. |
 | `FLEET_LISTEN` | `:8080` | |
 | `FLEET_MAX_BODY` | `8388608` | Largest report, in bytes. |
@@ -99,7 +99,7 @@ kubectl -n fleet get secret fleet-achilles-fleet-server -o jsonpath='{.data.repo
 - **VDB snapshot**: with `vdb.enabled=true` and `vdb.source=osv`, the server builds it from OSV every `vdb.osv.every` (24h) and keeps it on the data volume, so a restart serves the last build at once. The pod then needs HTTPS to `api.osv.dev`. The default, `vdb.source=configMap`, reads a snapshot you put in the ConfigMap named by `vdb.configMap.name`. Updates to the ConfigMap are picked up without a restart. A ConfigMap holds at most 1 MiB.
 - **Ingress** routes only `/v1/reports` and `/v1/vdb`. The inventory page and the read API show every device and its app versions; reach them with `kubectl port-forward`.
 - **Retention**: `retention=2160h` drops devices that have not reported for 90 days. By default every device is kept, also retired ones.
-- **Metrics**: `metrics.serviceMonitor.enabled` adds a ServiceMonitor for the Prometheus Operator. `fleet_vdb_servable == 0` means the agents get no snapshot, and `time() - fleet_last_report_timestamp_seconds` above the reporting interval means no device gets through.
+- **Metrics**: `metrics.serviceMonitor.enabled` adds a ServiceMonitor for the Prometheus Operator. `fleet_vdb_servable == 0` means the agents get no snapshot, and `time() - fleet_last_report_timestamp_seconds` above the reporting interval means no device gets through; add `or fleet_devices == 0`, since without a device there is no last report to measure.
 - `networkPolicy.enabled` allows ingress to the HTTP port only. It allows no egress, since the server opens no connections, except with `vdb.source=osv`: then DNS and HTTPS to any address are allowed, because OSV's addresses are not fixed. `networkPolicy.from` limits who may connect; the `helm test` pod is always let in.
 - **Restarts** take the server away for a few seconds, because it runs one pod and the old one stops before the new one starts. An agent whose report fails then sends it again at its next scheduled run, six hours later by default.
 - `helm test` posts an empty report with the release's token and expects the 400 that comes only after the token is accepted, so it writes nothing to the inventory.
