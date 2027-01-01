@@ -1,6 +1,7 @@
 package vdb
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,5 +140,43 @@ func TestFileFollowsRewrites(t *testing.T) {
 func TestValidateRejectsDataAfterTheObject(t *testing.T) {
 	if _, err := Validate([]byte(good + `{}`)); err == nil {
 		t.Error("accepted a second JSON value after the snapshot")
+	}
+}
+
+func TestAdvisoriesFollowTheServedSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vdb.json")
+	f := NewFile(path, 24*time.Hour)
+	f.now = func() time.Time { return time.Unix(1750598400, 0).Add(time.Hour) }
+	if _, _, err := f.Advisories(); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("no file: err = %v, want ErrUnavailable", err)
+	}
+
+	// A field the host added beside id, in another case, is not the id.
+	if err := os.WriteFile(path, []byte(strings.Replace(good, `"source"`, `"ID":"other","source"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, info, err := f.Advisories()
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := got["chromium"]
+	if len(list) != 1 || list[0].ID != "CVE-2026-1234" || *list[0].FixedIn != "139.0.7258.0" || *list[0].Severity != "high" || list[0].Published != nil {
+		t.Errorf("advisories = %+v", got)
+	}
+	if info.Advisories != 1 {
+		t.Errorf("info = %+v, want 1 advisory", info)
+	}
+
+	// A broken rewrite keeps the last good copy, for the devices and here.
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := f.Advisories(); err != nil || len(got["chromium"]) != 1 {
+		t.Errorf("after a broken rewrite: %+v, %v", got, err)
+	}
+
+	f.now = func() time.Time { return time.Unix(1750598400, 0).Add(25 * time.Hour) }
+	if got, _, err := f.Advisories(); !errors.Is(err, ErrUnavailable) || got != nil {
+		t.Errorf("stale snapshot: %+v, %v; want ErrUnavailable", got, err)
 	}
 }
