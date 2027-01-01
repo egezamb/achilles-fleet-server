@@ -197,6 +197,36 @@
     },
     "securityContext": {
       "type": "object"
+    },
+    "retention": {
+      "type": "string",
+      "description": "Go duration of at least 24h; empty keeps every device",
+      "pattern": "^$|^([0-9]+(\\.[0-9]+)?(h|m|s))+$"
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "serviceMonitor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "interval": {
+              "type": "string",
+              "minLength": 2
+            },
+            "labels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "additionalProperties": false

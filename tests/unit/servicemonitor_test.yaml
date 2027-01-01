@@ -1,0 +1,51 @@
+suite: ServiceMonitor
+templates:
+  - templates/servicemonitor.yaml
+  - templates/service.yaml
+release:
+  name: fleet
+  namespace: fleet
+tests:
+  # Its kind exists only where the Prometheus Operator is installed.
+  - it: is off by default
+    template: templates/servicemonitor.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: scrapes /metrics on the Service's port
+    set:
+      metrics.serviceMonitor.enabled: true
+      metrics.serviceMonitor.labels:
+        release: prometheus
+    asserts:
+      - template: templates/servicemonitor.yaml
+        equal:
+          path: spec.endpoints[0]
+          value:
+            port: http
+            path: /metrics
+            interval: 1m
+      - template: templates/servicemonitor.yaml
+        equal:
+          path: metadata.labels.release
+          value: prometheus
+      - template: templates/service.yaml
+        equal:
+          path: spec.ports[0].name
+          value: http
+      # A selector that misses the Service scrapes nothing and says nothing.
+      - template: templates/servicemonitor.yaml
+        equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: achilles-fleet-server
+            app.kubernetes.io/instance: fleet
+            app.kubernetes.io/component: server
+      - template: templates/service.yaml
+        isSubset:
+          path: metadata.labels
+          content:
+            app.kubernetes.io/name: achilles-fleet-server
+            app.kubernetes.io/instance: fleet
+            app.kubernetes.io/component: server

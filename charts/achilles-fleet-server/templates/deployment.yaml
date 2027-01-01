@@ -52,6 +52,10 @@ spec:
               value: /data/fleet.db
             - name: FLEET_MAX_BODY
               value: {{ .Values.maxBodyBytes | int64 | quote }}
+            {{- with .Values.retention }}
+            - name: FLEET_RETENTION
+              value: {{ . | quote }}
+            {{- end }}
             - name: FLEET_REPORT_TOKEN
               valueFrom:
                 secretKeyRef:
