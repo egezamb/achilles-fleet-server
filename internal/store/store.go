@@ -261,10 +261,14 @@ type Usage struct {
 	Version string
 	Devices int
 	Apps    int
-	// Names are the distinct names of those apps, sorted; an app without a
-	// name is counted in Apps only.
-	Names []string
+	// Names are the first maxNames distinct names of those apps, and NameCount
+	// is how many there are; an app without a name is counted in Apps only.
+	Names     []string
+	NameCount int
 }
+
+// maxNames keeps the answer small: hundreds of apps can share one WebKit.
+const maxNames = 20
 
 const usage = `
 	SELECT r.key, r.value, count(DISTINCT a.device_id), count(*), json_group_array(DISTINCT a.name)
@@ -300,6 +304,8 @@ func (s *Store) Runtimes(ctx context.Context, fleetID string) ([]Usage, error) {
 			}
 		}
 		slices.Sort(u.Names)
+		u.NameCount = len(u.Names)
+		u.Names = slices.Clone(u.Names[:min(len(u.Names), maxNames)]) // lets go of the full list
 		out = append(out, u)
 	}
 	return out, rows.Err()

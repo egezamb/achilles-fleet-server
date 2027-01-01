@@ -68,17 +68,21 @@ function showFindings(data) {
     return;
   }
   note.textContent = (data.findings.length ? "" : "None in the products the snapshot covers. ") +
-    "Snapshot from " + age(data.snapshot_generated_at) + ", covering " + data.products.join(", ") + ".";
+    "Snapshot from " + age(data.snapshot_generated_at) + ", covering " + data.products.join(", ") + "." +
+    (data.omitted ? " The lists below are cut: " + plural(data.omitted, "more runtime version") + " not shown." : "");
   for (const f of data.findings) {
-    const more = f.apps > f.app_names.length ? ["and more"] : [];
+    const unlisted = f.app_name_count - f.app_names.length;
+    const more = unlisted > 0 ? ["and " + unlisted + " more"] : [];
+    const advisories = data.advisories[f.product].filter((a) => f.advisories.includes(a.id));
+    advisories.sort((a, b) => f.advisories.indexOf(a.id) - f.advisories.indexOf(b.id));
     const devices = el("button", { type: "button", className: "link" }, plural(f.devices, "device"));
     devices.addEventListener("click", () => showRuntime(f.runtime, f.version));
     body.append(el("tr", {},
       el("td", {}, severity(f.severity)),
       el("td", {}, f.runtime + " " + f.version),
       el("td", {}, f.app_names.concat(more).join(", ") || "unnamed"),
-      el("td", {}, el("details", {}, el("summary", {}, plural(f.advisories.length, "advisory", "advisories")),
-        el("ul", {}, ...f.advisories.map(advisory)))),
+      el("td", {}, el("details", {}, el("summary", {}, plural(advisories.length, "advisory", "advisories")),
+        el("ul", {}, ...advisories.map(advisory)))),
       el("td", { className: "n" }, devices)));
   }
   if (data.not_covered.length) {

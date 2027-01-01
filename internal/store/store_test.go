@@ -148,14 +148,14 @@ func TestRuntimesCountsDevicesAndApps(t *testing.T) {
 	}
 	for fleet, want := range map[string][]Usage{
 		"": {
-			{"electron", "37.6.0", 2, 3, []string{"Discord", "Slack"}},
-			{"electron", "39.0.0", 1, 1, nil},
-			{"node", "22.9.0", 1, 1, []string{"Slack"}},
-			{`o'dd "key`, "1", 1, 1, nil},
+			{"electron", "37.6.0", 2, 3, []string{"Discord", "Slack"}, 2},
+			{"electron", "39.0.0", 1, 1, nil, 0},
+			{"node", "22.9.0", 1, 1, []string{"Slack"}, 1},
+			{`o'dd "key`, "1", 1, 1, nil, 0},
 		},
 		"a": {
-			{"electron", "37.6.0", 1, 2, []string{"Discord", "Slack"}},
-			{"node", "22.9.0", 1, 1, []string{"Slack"}},
+			{"electron", "37.6.0", 1, 2, []string{"Discord", "Slack"}, 2},
+			{"node", "22.9.0", 1, 1, []string{"Slack"}, 1},
 		},
 		"nobody": nil,
 	} {
@@ -166,6 +166,25 @@ func TestRuntimesCountsDevicesAndApps(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("fleet %q:\n got %+v\nwant %+v", fleet, got, want)
 		}
+	}
+}
+
+func TestRuntimesCutsTheNamesAndCountsThem(t *testing.T) {
+	st := open(t)
+	r := &report.Report{SchemaVersion: 1, GeneratedAt: 100}
+	r.Device.ID = "1"
+	for i := range maxNames + 5 {
+		n := fmt.Sprintf("App %02d", i)
+		for range 2 { // the same name twice is one name
+			r.Apps = append(r.Apps, report.App{Name: &n, Framework: "tauri", Runtimes: map[string]string{"tauri": "2.0.0"}})
+		}
+	}
+	if _, err := st.Save(context.Background(), r, time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Runtimes(context.Background(), "")
+	if err != nil || len(got) != 1 || len(got[0].Names) != maxNames || got[0].NameCount != maxNames+5 || got[0].Apps != 2*(maxNames+5) || got[0].Names[0] != "App 00" {
+		t.Errorf("got %+v, %v", got, err)
 	}
 }
 
