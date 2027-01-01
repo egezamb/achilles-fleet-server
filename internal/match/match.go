@@ -1,7 +1,8 @@
 // Package match decides which advisories of a VDB snapshot apply to a runtime a
 // device reported, by the rule the Achilles agent uses for the same snapshot
 // (crates/cve/src/version.rs and sources/snapshot.rs in
-// crabnebula-dev/achilles), so the server and the device name the same ones.
+// crabnebula-dev/achilles), so the server and the device start from the same
+// ones. The agent then hides some by age and by what the text says (README).
 package match
 
 import (

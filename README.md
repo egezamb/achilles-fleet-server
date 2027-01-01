@@ -11,7 +11,7 @@ Achilles can run as a background fleet agent: every few hours it inventories the
 | `POST /v1/reports` | report token | Stores the latest inventory of each device. A report generated earlier than the stored one (a late retry) is acknowledged and dropped. |
 | `GET /v1/vdb` | VDB token, or the report token if none is set | Serves the snapshot file. |
 | `GET /` | none for the page, read token for its data | The inventory page (below). |
-| `GET /v1/findings[?fleet_id=…]` | read token | The runtime versions in the fleet with a known advisory, worst first, with the devices and apps on each. |
+| `GET /v1/findings[?fleet_id=…]` | read token | The runtime versions in the fleet with a known advisory, worst first, with the devices and apps on each. Each list stops at 500 rows; `omitted` counts the rest. |
 | `GET /v1/devices[?fleet_id=…&device_id=…&runtime=…&version=…]` | read token | Devices with their apps and runtime versions. With `runtime`, only the devices and apps that embed it. |
 | `GET /v1/devices/summary[?fleet_id=…]` | read token | The devices with a count of apps instead of the list. |
 | `GET /healthz`, `GET /readyz` | none | Liveness; readiness checks the database. |
@@ -33,7 +33,7 @@ So the server checks a snapshot against the matcher's rules before serving it. A
 The server finds them by matching the inventory against the snapshot it serves, so this needs one (`FLEET_VDB_FILE`). The rule is the agent's own: an advisory applies when the version is below `fixed_in`, or when there is no known fix, and CEF is looked up as the Chromium build it embeds. Two things to know when you compare it with a device:
 
 - **Runtimes the snapshot does not cover are listed as not checked.** On those the device asks the public feeds itself, so it can show advisories the server does not know.
-- **The server can list a few more.** The agent also reads the advisory's text, and drops one that names another operating system or, when `fixed_in` is missing, a version already passed. The server uses the structured fields only.
+- **The server can list a few more.** The agent hides advisories published before a cutoff, five years ago by default. It also reads the advisory's text, and drops one that names another operating system or, when `fixed_in` is missing, a version already passed. The server uses the structured fields only.
 
 ## Building a snapshot
 
