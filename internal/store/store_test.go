@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -100,7 +101,7 @@ func TestEachDeviceStopsWhenTheCallbackFails(t *testing.T) {
 // term only, the apps of one device, is fine.
 func TestEachDeviceReadsInIndexOrder(t *testing.T) {
 	st := open(t)
-	rows, err := st.db.Query("EXPLAIN QUERY PLAN "+eachDevice, "", "", "")
+	rows, err := st.db.Query("EXPLAIN QUERY PLAN "+eachDevice, "", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,10 +199,35 @@ func TestEachDeviceByRuntime(t *testing.T) {
 		{Filter{Runtime: "electron", Version: "37.6.0"}, "1:slack 2:slack"},
 		{Filter{FleetID: "a", Runtime: "electron", Version: "37.6.0"}, "1:slack"},
 		{Filter{Runtime: "electron", Version: "37.6"}, ""},
+		{Filter{DeviceID: "1"}, "1:slack,code,term"},
+		{Filter{DeviceID: "1", FleetID: "b"}, ""},
 		{Filter{Runtime: "electron' OR 1=1 --"}, ""},
 	} {
 		if got := walkFilter(t, st, c.f); got != c.want {
 			t.Errorf("%+v:\n got %s\nwant %s", c.f, got, c.want)
+		}
+	}
+}
+
+func TestSummaries(t *testing.T) {
+	st := open(t)
+	save(t, st, "old", "a", 100, "z", "y")
+	save(t, st, "new", "b", 200, "x")
+	save(t, st, "no-apps", "a", 300)
+	for fleet, want := range map[string]string{"": "no-apps:0 new:1 old:2", "a": "no-apps:0 old:2", "nobody": ""} {
+		list, err := st.Summaries(context.Background(), fleet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if list == nil {
+			t.Errorf("fleet %q: a nil list, which is null in JSON", fleet)
+		}
+		var got []string
+		for _, d := range list {
+			got = append(got, fmt.Sprintf("%s:%d", d.ID, d.AppCount))
+		}
+		if g := strings.Join(got, " "); g != want {
+			t.Errorf("fleet %q: got %s, want %s", fleet, g, want)
 		}
 	}
 }

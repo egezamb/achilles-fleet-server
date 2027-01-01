@@ -191,6 +191,30 @@ func TestDevicesFilterByRuntime(t *testing.T) {
 	}
 }
 
+func TestDeviceSummaries(t *testing.T) {
+	h := newServer(t, Config{ReadToken: readToken}, nil)
+	if got := do(t, h, "GET", "/v1/devices/summary", readToken, "").Body.String(); got != "{\"devices\":[]}\n" {
+		t.Errorf("empty fleet: %s", got)
+	}
+	if rec := do(t, h, "POST", "/v1/reports", reportToken, docReport(t)); rec.Code/100 != 2 {
+		t.Fatalf("POST: %d %s", rec.Code, rec.Body)
+	}
+	body := do(t, h, "GET", "/v1/devices/summary", readToken, "").Body.String()
+	if !strings.Contains(body, `"hostname":"Janes-MacBook-Pro"`) || !strings.Contains(body, `"app_count":`) || strings.Contains(body, "Discord") {
+		t.Errorf("summary = %s, want the device and no app names", body)
+	}
+	id := devices(t, h, "")[0].ID
+	if got := devices(t, h, "?device_id="+id); len(got) != 1 || len(got[0].Apps) == 0 {
+		t.Errorf("one device by id: %+v", got)
+	}
+	if got := devices(t, h, "?device_id=other"); len(got) != 0 {
+		t.Errorf("unknown id: %+v", got)
+	}
+	if rec := do(t, h, "GET", "/v1/devices/summary", reportToken, ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("report token: %d, want 401", rec.Code)
+	}
+}
+
 func TestReadAPI(t *testing.T) {
 	if rec := do(t, newServer(t, Config{}, nil), "GET", "/v1/devices", readToken, ""); rec.Code != http.StatusNotFound {
 		t.Errorf("no read token configured: want 404, got %d", rec.Code)
