@@ -11,6 +11,7 @@
 //	FLEET_VDB_FILE      snapshot to serve at GET /v1/vdb (unset: endpoint off)
 //	FLEET_VDB_MAX_AGE   withhold a snapshot older than this (default 336h, the agent's own default)
 //	FLEET_VDB_BUILD_EVERY  build FLEET_VDB_FILE from OSV at start and then this often (unset: never)
+//	FLEET_RETENTION     delete a device that has not reported for this long, at least 24h (unset: never)
 //	FLEET_MAX_BODY      largest report accepted, in bytes (default 8388608)
 //
 // "fleet-server build-vdb -o FILE" builds a snapshot from OSV instead of
@@ -60,7 +61,12 @@ type config struct {
 	vdbFile    string
 	vdbMaxAge  time.Duration
 	buildEvery time.Duration
+	retention  time.Duration // 0 keeps every device
 }
+
+// minRetention is far above the agents' reporting interval (6 hours by
+// default), so a typo such as 90m cannot empty the inventory.
+const minRetention = 24 * time.Hour
 
 // loadConfig reads the configuration through getenv and refuses a value it
 // cannot use, naming the variable, before anything is opened.
@@ -99,6 +105,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return c, errors.New("FLEET_VDB_BUILD_EVERY needs FLEET_VDB_FILE, the file to build")
 		}
 	}
+	if v := getenv("FLEET_RETENTION"); v != "" && v != "0" {
+		if c.retention, err = time.ParseDuration(v); err != nil || c.retention < minRetention {
+			return c, fmt.Errorf("FLEET_RETENTION: want a Go duration of at least %s, such as 2160h for 90 days, got %q", minRetention, v)
+		}
+	}
 	return c, nil
 }
 
@@ -131,6 +142,9 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if cfg.retention > 0 {
+		go st.Retain(ctx, cfg.retention)
+	}
 	if cfg.buildEvery > 0 {
 		go snapshot.Refresh(ctx, cfg.vdbFile, cfg.buildEvery, buildFromOSV)
 	}
