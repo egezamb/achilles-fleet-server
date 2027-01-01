@@ -250,3 +250,35 @@ func TestSummaries(t *testing.T) {
 		}
 	}
 }
+
+func TestForgetGoesByArrival(t *testing.T) {
+	st := open(t)
+	for _, d := range []struct {
+		id                  string
+		generated, received int64
+	}{{"gone", 500, 99}, {"slow-clock", 1, 100}, {"current", 200, 200}} {
+		r := &report.Report{SchemaVersion: 1, GeneratedAt: d.generated, Apps: []report.App{{Framework: "native"}}}
+		r.Device.ID = d.id
+		if _, err := st.Save(context.Background(), r, time.Unix(d.received, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := st.Forget(context.Background(), time.Unix(100, 0))
+	if err != nil || n != 1 {
+		t.Fatalf("Forget = %d, %v; want 1 device", n, err)
+	}
+	list, err := st.Summaries(context.Background(), "")
+	if err != nil || len(list) != 2 || list[0].ID != "current" || list[1].ID != "slow-clock" {
+		t.Errorf("left: %+v, %v; want current and slow-clock", list, err)
+	}
+	// Its apps go too, or the findings would still count them.
+	var apps int
+	if err := st.db.QueryRow(`SELECT count(*) FROM apps`).Scan(&apps); err != nil || apps != 2 {
+		t.Errorf("%d apps left (%v), want 2", apps, err)
+	}
+	// A device that comes back is stored again, even with an older report than the one forgotten.
+	save(t, st, "gone", "a", 400, "app")
+	if got := walk(t, st, "a"); got != "gone:app" {
+		t.Errorf("after it came back: %s", got)
+	}
+}

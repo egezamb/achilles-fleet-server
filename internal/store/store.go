@@ -132,6 +132,17 @@ func (s *Store) Save(ctx context.Context, r *report.Report, now time.Time) (Outc
 	return Stored, tx.Commit()
 }
 
+// Forget deletes the devices whose last report arrived before the cutoff, with
+// their apps, and returns how many there were. It goes by arrival and not by
+// generated_at, so a device with a slow clock that still reports is kept.
+func (s *Store) Forget(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE received_at < ?`, before.Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // Device is a device with its latest inventory, as returned by the read API.
 type Device struct {
 	ID          string       `json:"id"`
