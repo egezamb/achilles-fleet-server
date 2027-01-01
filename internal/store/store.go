@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -206,4 +207,54 @@ func ptr(n sql.NullString) *string {
 		return nil
 	}
 	return &n.String
+}
+
+// Usage is one version of a runtime and how much of the fleet runs it.
+type Usage struct {
+	Runtime string
+	Version string
+	Devices int
+	Apps    int
+	// Names are the distinct names of those apps, sorted; an app without a
+	// name is counted in Apps only.
+	Names []string
+}
+
+const usage = `
+	SELECT r.key, r.value, count(DISTINCT a.device_id), count(*), json_group_array(DISTINCT a.name)
+	FROM apps a JOIN devices d ON d.id = a.device_id, json_each(a.runtimes) r
+	WHERE (?1 = '' OR d.fleet_id = ?1) AND r.key IS NOT NULL
+	GROUP BY r.key, r.value
+	ORDER BY r.key, r.value`
+
+// Runtimes counts the devices and apps on each version of each runtime,
+// optionally in one fleet. An app that embeds two runtimes counts under both.
+func (s *Store) Runtimes(ctx context.Context, fleetID string) ([]Usage, error) {
+	rows, err := s.db.QueryContext(ctx, usage, fleetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Usage
+	for rows.Next() {
+		var (
+			u     Usage
+			names string
+			list  []*string
+		)
+		if err := rows.Scan(&u.Runtime, &u.Version, &u.Devices, &u.Apps, &names); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(names), &list); err != nil {
+			return nil, fmt.Errorf("%s %s: app names: %w", u.Runtime, u.Version, err)
+		}
+		for _, n := range list {
+			if n != nil && *n != "" {
+				u.Names = append(u.Names, *n)
+			}
+		}
+		slices.Sort(u.Names)
+		out = append(out, u)
+	}
+	return out, rows.Err()
 }
