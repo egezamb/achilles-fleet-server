@@ -40,3 +40,40 @@ func component(parts []string, i int) uint64 {
 func Affected(version string, fixedIn *string) bool {
 	return fixedIn == nil || Compare(version, *fixedIn) < 0
 }
+
+// Product returns the snapshot product and version to look a reported runtime
+// up under, and false when the runtime has no usable version. Every runtime is
+// its own product except CEF, which embeds Chromium: its advisories are
+// Chromium's, matched against the embedded build.
+func Product(runtime, version string) (product, v string, ok bool) {
+	if runtime != "cef" {
+		version = strings.TrimSpace(version)
+		return runtime, version, version != ""
+	}
+	v, ok = embeddedChromium(version)
+	return "chromium", v, ok
+}
+
+// embeddedChromium reads the Chromium version out of a CEF version, such as
+// 130.1.18+g5e85b92+chromium-130.0.6723.117 on macOS. The Windows and Linux
+// agents report the Chromium version alone.
+func embeddedChromium(cef string) (string, bool) {
+	v := strings.TrimSpace(cef)
+	if _, rest, found := strings.Cut(cef, "chromium-"); found {
+		end := strings.IndexFunc(rest, func(r rune) bool { return r != '.' && (r < '0' || r > '9') })
+		if end < 0 {
+			end = len(rest)
+		}
+		v = rest[:end]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 {
+		return "", false
+	}
+	for _, p := range parts {
+		if p == "" || strings.Trim(p, "0123456789") != "" {
+			return "", false
+		}
+	}
+	return v, true
+}
