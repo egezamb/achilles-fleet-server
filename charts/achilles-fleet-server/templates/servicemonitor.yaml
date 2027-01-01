@@ -1,19 +1,22 @@
-{{- if .Values.metrics.serviceMonitor.enabled }}
+{{- /* metrics is missing under --reuse-values from a release before it. */}}
+{{- with (.Values.metrics).serviceMonitor }}
+{{- if .enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: {{ include "afs.fullname" . }}
+  name: {{ include "afs.fullname" $ }}
   labels:
-    {{- include "afs.labels" . | nindent 4 }}
-    {{- with .Values.metrics.serviceMonitor.labels }}
+    {{- include "afs.labels" $ | nindent 4 }}
+    {{- with .labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
   selector:
     matchLabels:
-      {{- include "afs.selectorLabels" . | nindent 6 }}
+      {{- include "afs.selectorLabels" $ | nindent 6 }}
   endpoints:
     - port: http
       path: /metrics
-      interval: {{ .Values.metrics.serviceMonitor.interval }}
+      interval: {{ .interval }}
+{{- end }}
 {{- end }}

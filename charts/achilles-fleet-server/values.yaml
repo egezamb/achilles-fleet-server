@@ -55,7 +55,7 @@ vdb:
   # copy under their own max-age rule instead of matching stale data.
   maxAge: 336h
 
-# Delete a device that has not reported for this long, as a Go duration of at
+# Delete a device that has not reported for this long, in whole hours and at
 # least 24h (2160h is 90 days). Empty keeps every device, also wiped and
 # retired ones. A device that reports again is stored again.
 retention: ""
