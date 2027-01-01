@@ -3,7 +3,6 @@ package server
 import (
 	"net/http"
 	"regexp"
-	"strings"
 	"testing"
 )
 
@@ -16,7 +15,7 @@ func TestPageIsServedWithAPolicy(t *testing.T) {
 		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != contentType || rec.Body.Len() == 0 {
 			t.Errorf("GET %s: %d, %q, %d bytes", path, rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
 		}
-		if csp := rec.Header().Get("Content-Security-Policy"); !strings.HasPrefix(csp, "default-src 'none'") || strings.Contains(csp, "unsafe") {
+		if csp := rec.Header().Get("Content-Security-Policy"); csp != "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" {
 			t.Errorf("GET %s: policy %q", path, csp)
 		}
 	}

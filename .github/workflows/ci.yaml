@@ -34,6 +34,9 @@ jobs:
 
       - run: go vet ./...
 
+      # go:embed takes the page's script as it is, syntax errors included.
+      - run: node --check internal/server/web/app.js
+
       - run: go test -race -count=1 ./...
 
       # Fails on a vulnerability the code can reach, in a module or in the

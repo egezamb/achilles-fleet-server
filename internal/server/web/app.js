@@ -144,6 +144,7 @@ async function showRuntime(runtime, version) {
     if (mine !== turn) return;
     showDevices(got.devices, "Only devices with " + runtime + " " + version + ", and the apps that embed it.");
     $("devices-title").scrollIntoView();
+    say(""); // a refresh this one overtook left "Loading…"
   } catch (e) {
     if (mine === turn) say("Could not list the devices: " + e.message, true);
   }
@@ -212,5 +213,6 @@ $("fleet").addEventListener("change", load);
 $("filter").querySelector("button").addEventListener("click", () => {
   turn++;
   showDevices(all);
+  say("");
 });
 if (token) load();
