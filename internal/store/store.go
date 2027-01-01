@@ -132,6 +132,13 @@ func (s *Store) Save(ctx context.Context, r *report.Report, now time.Time) (Outc
 	return Stored, tx.Commit()
 }
 
+// Count returns the number of devices and the unix time the last report
+// arrived, 0 when there is none.
+func (s *Store) Count(ctx context.Context) (devices, lastReceived int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT count(*), coalesce(max(received_at), 0) FROM devices`).Scan(&devices, &lastReceived)
+	return devices, lastReceived, err
+}
+
 // Forget deletes the devices whose last report arrived before the cutoff, with
 // their apps, and returns how many there were. It goes by arrival and not by
 // generated_at, so a device with a slow clock that still reports is kept.

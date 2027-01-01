@@ -39,6 +39,8 @@ type Server struct {
 	store *store.Store
 	vdb   *vdb.File // nil when no snapshot is configured
 	now   func() time.Time
+
+	reports reportCounts
 }
 
 func New(cfg Config, st *store.Store, snapshot *vdb.File) *Server {
@@ -60,6 +62,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /ui/style.css", s.page("style.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /readyz", s.ready)
+	mux.HandleFunc("GET /metrics", s.getMetrics)
 	return mux
 }
 
@@ -88,12 +91,14 @@ func fail(w http.ResponseWriter, code int, msg string) {
 
 func (s *Server) postReport(w http.ResponseWriter, r *http.Request) {
 	if !bearer(r, s.cfg.ReportToken) {
+		s.reports.unauthorized.Add(1)
 		fail(w, http.StatusUnauthorized, "missing or wrong bearer token")
 		return
 	}
 	body := http.MaxBytesReader(w, r.Body, s.cfg.MaxBody)
 	rep, err := report.Decode(body, s.now())
 	if err != nil {
+		s.reports.rejected.Add(1)
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("report is larger than %d bytes", s.cfg.MaxBody))
@@ -104,6 +109,7 @@ func (s *Server) postReport(w http.ResponseWriter, r *http.Request) {
 	}
 	outcome, err := s.store.Save(r.Context(), rep, s.now())
 	if err != nil {
+		s.reports.failed.Add(1)
 		slog.Error("save report", "device", rep.Device.ID, "err", err)
 		fail(w, http.StatusInternalServerError, "could not store the report")
 		return
@@ -111,10 +117,12 @@ func (s *Server) postReport(w http.ResponseWriter, r *http.Request) {
 	if outcome == store.Stale {
 		// Still 2xx: the agent treats anything else as a failure and would
 		// keep resending a report that can never win.
+		s.reports.stale.Add(1)
 		slog.Info("dropped an older report", "device", rep.Device.ID, "generated_at", rep.GeneratedAt)
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
+	s.reports.stored.Add(1)
 	slog.Info("report stored", "device", rep.Device.ID, "fleet", rep.FleetID, "apps", len(rep.Apps))
 	w.WriteHeader(http.StatusNoContent)
 }
