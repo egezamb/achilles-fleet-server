@@ -55,6 +55,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/devices", s.getDevices)
 	mux.HandleFunc("GET /v1/devices/summary", s.getSummary)
 	mux.HandleFunc("GET /v1/findings", s.getFindings)
+	mux.HandleFunc("GET /{$}", s.page("index.html", "text/html; charset=utf-8"))
+	mux.HandleFunc("GET /ui/app.js", s.page("app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /ui/style.css", s.page("style.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /readyz", s.ready)
 	return mux
