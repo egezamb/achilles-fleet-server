@@ -14,6 +14,7 @@ Achilles can run as a background fleet agent: every few hours it inventories the
 | `GET /v1/findings[?fleet_id=…]` | read token | The runtime versions in the fleet with a known advisory, worst first, with the devices and apps on each. Each list stops at 500 rows; `omitted` counts the rest. |
 | `GET /v1/devices[?fleet_id=…&device_id=…&runtime=…&version=…]` | read token | Devices with their apps and runtime versions. With `runtime`, only the devices and apps that embed it. |
 | `GET /v1/devices/summary[?fleet_id=…]` | read token | The devices with a count of apps instead of the list. |
+| `GET /metrics` | none | Prometheus metrics: reports by outcome, the number of devices, the age of the snapshot. Counts only, no names. |
 | `GET /healthz`, `GET /readyz` | none | Liveness; readiness checks the database. |
 
 The page and the read API are off unless a read token is set. The chart sets one, but its ingress exposes only the two agent endpoints.
@@ -80,6 +81,7 @@ In Achilles, open **Settings → Fleet reporting**, set the collector URL to `ht
 | `FLEET_VDB_FILE` | unset: `/v1/vdb` off | Re-read when the file changes. |
 | `FLEET_VDB_MAX_AGE` | `336h` | Go duration. `0` serves any age. |
 | `FLEET_VDB_BUILD_EVERY` | unset: never | Build `FLEET_VDB_FILE` from OSV at start and then this often. Keep it below the max age. |
+| `FLEET_RETENTION` | unset: never | Delete a device that has not reported for this long, at least `24h` (`2160h` is 90 days). The first check is a day after the start, so an outage of the server does not count against the devices. |
 | `FLEET_DB` | `fleet.db` (`/data/fleet.db` in the image) | SQLite file. |
 | `FLEET_LISTEN` | `:8080` | |
 | `FLEET_MAX_BODY` | `8388608` | Largest report, in bytes. |
@@ -95,7 +97,9 @@ kubectl -n fleet get secret fleet-achilles-fleet-server -o jsonpath='{.data.repo
 - **GitOps (Argo CD):** Argo CD renders charts with `helm template`, where the chart cannot look up the tokens already in the cluster, so a generated token would change on every sync. Create the Secret yourself and set `tokens.existingSecret`, or set `tokens.reportToken` and `tokens.readToken`. `helm install` and `helm upgrade`, and Flux, which uses them, are not affected.
 - **Storage** is SQLite on a PersistentVolumeClaim, which is kept on uninstall (`persistence.keep`). The Deployment runs one replica with the Recreate strategy, because SQLite has a single writer and the volume is ReadWriteOnce; WAL mode needs a local filesystem, so no NFS. There is no backup: if the volume is lost, the inventory fills up again as devices report, within one reporting interval.
 - **VDB snapshot**: with `vdb.enabled=true` and `vdb.source=osv`, the server builds it from OSV every `vdb.osv.every` (24h) and keeps it on the data volume, so a restart serves the last build at once. The pod then needs HTTPS to `api.osv.dev`. The default, `vdb.source=configMap`, reads a snapshot you put in the ConfigMap named by `vdb.configMap.name`. Updates to the ConfigMap are picked up without a restart. A ConfigMap holds at most 1 MiB.
-- **Ingress** routes only `/v1/reports` and `/v1/vdb`. `/v1/devices` lists every device and its app versions; reach it with `kubectl port-forward`.
+- **Ingress** routes only `/v1/reports` and `/v1/vdb`. The inventory page and the read API show every device and its app versions; reach them with `kubectl port-forward`.
+- **Retention**: `retention=2160h` drops devices that have not reported for 90 days. By default every device is kept, also retired ones.
+- **Metrics**: `metrics.serviceMonitor.enabled` adds a ServiceMonitor for the Prometheus Operator. `fleet_vdb_servable == 0` means the agents get no snapshot, and `time() - fleet_last_report_timestamp_seconds` above the reporting interval means no device gets through.
 - `networkPolicy.enabled` allows ingress to the HTTP port only. It allows no egress, since the server opens no connections, except with `vdb.source=osv`: then DNS and HTTPS to any address are allowed, because OSV's addresses are not fixed. `networkPolicy.from` limits who may connect; the `helm test` pod is always let in.
 - **Restarts** take the server away for a few seconds, because it runs one pod and the old one stops before the new one starts. An agent whose report fails then sends it again at its next scheduled run, six hours later by default.
 - `helm test` posts an empty report with the release's token and expects the 400 that comes only after the token is accepted, so it writes nothing to the inventory.
