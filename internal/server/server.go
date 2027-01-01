@@ -27,7 +27,8 @@ type Config struct {
 	// VDBToken guards the snapshot. When empty, ReportToken is accepted, the
 	// same fallback the agent uses when its vdb_token is empty.
 	VDBToken string
-	// ReadToken guards GET /v1/devices. When empty, that endpoint is off.
+	// ReadToken guards the read API: GET /v1/devices and /v1/findings. When
+	// empty, those endpoints are off.
 	ReadToken string
 	// MaxBody caps a report's size in bytes.
 	MaxBody int64
@@ -52,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/reports", s.postReport)
 	mux.HandleFunc("GET /v1/vdb", s.getVDB)
 	mux.HandleFunc("GET /v1/devices", s.getDevices)
+	mux.HandleFunc("GET /v1/findings", s.getFindings)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /readyz", s.ready)
 	return mux
@@ -139,13 +141,22 @@ func (s *Server) vdbFallback() string {
 	return ""
 }
 
-func (s *Server) getDevices(w http.ResponseWriter, r *http.Request) {
+// mayRead answers the request itself when the read API is off or the token is
+// not the read token.
+func (s *Server) mayRead(w http.ResponseWriter, r *http.Request) bool {
 	if s.cfg.ReadToken == "" {
 		fail(w, http.StatusNotFound, "the read API is off; set a read token to enable it")
-		return
+		return false
 	}
 	if !bearer(r, s.cfg.ReadToken) {
 		fail(w, http.StatusUnauthorized, "missing or wrong bearer token")
+		return false
+	}
+	return true
+}
+
+func (s *Server) getDevices(w http.ResponseWriter, r *http.Request) {
+	if !s.mayRead(w, r) {
 		return
 	}
 	// Written device by device: the whole list of a large fleet does not fit
