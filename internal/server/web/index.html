@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Fleet inventory</title>
+<link rel="stylesheet" href="/ui/style.css">
+<script src="/ui/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Fleet inventory</h1>
+  <form id="login">
+    <label for="token">Read token</label>
+    <input id="token" type="password" autocomplete="off" required>
+    <button>Open</button>
+  </form>
+  <div id="bar" hidden>
+    <label for="fleet">Fleet</label>
+    <select id="fleet"></select>
+    <button id="refresh" type="button">Refresh</button>
+    <button id="logout" type="button">Forget token</button>
+  </div>
+</header>
+<p id="status" role="status"></p>
+<main id="main" hidden>
+  <p id="totals"></p>
+  <section>
+    <h2>Runtimes with known advisories</h2>
+    <p id="findings-note"></p>
+    <div class="scroll"><table id="findings">
+      <thead><tr><th>Severity</th><th>Runtime</th><th>Apps</th><th>Advisories</th><th class="n">Devices</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <details id="uncovered" hidden><summary></summary><ul></ul></details>
+  </section>
+  <section>
+    <h2 id="devices-title">Devices</h2>
+    <p id="filter" hidden><span></span> <button type="button">Show all devices</button></p>
+    <div class="scroll"><table id="devices">
+      <thead><tr><th>Device</th><th>Fleet</th><th>System</th><th>Achilles</th><th>Last report</th><th class="n">Apps</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+</main>
+<noscript><p>This page needs JavaScript. The same data is at /v1/devices and /v1/findings.</p></noscript>
+</body>
+</html>
