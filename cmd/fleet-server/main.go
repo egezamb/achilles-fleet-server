@@ -52,59 +52,78 @@ func main() {
 	}
 }
 
-func env(key, def string) string {
-	if v, ok := os.LookupEnv(key); ok && v != "" {
-		return v
+// config is what the environment sets.
+type config struct {
+	server     server.Config
+	listen     string
+	db         string
+	vdbFile    string
+	vdbMaxAge  time.Duration
+	buildEvery time.Duration
+}
+
+// loadConfig reads the configuration through getenv and refuses a value it
+// cannot use, naming the variable, before anything is opened.
+func loadConfig(getenv func(string) string) (config, error) {
+	env := func(key, def string) string {
+		if v := getenv(key); v != "" {
+			return v
+		}
+		return def
 	}
-	return def
+	c := config{
+		server: server.Config{
+			ReportToken: getenv("FLEET_REPORT_TOKEN"),
+			VDBToken:    getenv("FLEET_VDB_TOKEN"),
+			ReadToken:   getenv("FLEET_READ_TOKEN"),
+		},
+		listen:  env("FLEET_LISTEN", ":8080"),
+		db:      env("FLEET_DB", "fleet.db"),
+		vdbFile: getenv("FLEET_VDB_FILE"),
+	}
+	if c.server.ReportToken == "" {
+		return c, errors.New("FLEET_REPORT_TOKEN is not set; refusing to accept reports from anyone")
+	}
+	var err error
+	if c.server.MaxBody, err = strconv.ParseInt(env("FLEET_MAX_BODY", "8388608"), 10, 64); err != nil || c.server.MaxBody <= 0 {
+		return c, fmt.Errorf("FLEET_MAX_BODY: want a positive number of bytes, got %q", getenv("FLEET_MAX_BODY"))
+	}
+	if c.vdbMaxAge, err = time.ParseDuration(env("FLEET_VDB_MAX_AGE", "336h")); err != nil {
+		return c, fmt.Errorf("FLEET_VDB_MAX_AGE: %w", err)
+	}
+	if v := getenv("FLEET_VDB_BUILD_EVERY"); v != "" {
+		if c.buildEvery, err = time.ParseDuration(v); err != nil || c.buildEvery <= 0 {
+			return c, fmt.Errorf("FLEET_VDB_BUILD_EVERY: want a positive Go duration, got %q", v)
+		}
+		if c.vdbFile == "" {
+			return c, errors.New("FLEET_VDB_BUILD_EVERY needs FLEET_VDB_FILE, the file to build")
+		}
+	}
+	return c, nil
 }
 
 func run() error {
-	cfg := server.Config{
-		ReportToken: os.Getenv("FLEET_REPORT_TOKEN"),
-		VDBToken:    os.Getenv("FLEET_VDB_TOKEN"),
-		ReadToken:   os.Getenv("FLEET_READ_TOKEN"),
-	}
-	if cfg.ReportToken == "" {
-		return errors.New("FLEET_REPORT_TOKEN is not set; refusing to accept reports from anyone")
-	}
-	maxBody, err := strconv.ParseInt(env("FLEET_MAX_BODY", "8388608"), 10, 64)
-	if err != nil || maxBody <= 0 {
-		return fmt.Errorf("FLEET_MAX_BODY: want a positive number of bytes, got %q", os.Getenv("FLEET_MAX_BODY"))
-	}
-	cfg.MaxBody = maxBody
-	maxAge, err := time.ParseDuration(env("FLEET_VDB_MAX_AGE", "336h"))
+	cfg, err := loadConfig(os.Getenv)
 	if err != nil {
-		return fmt.Errorf("FLEET_VDB_MAX_AGE: %w", err)
+		return err
+	}
+	if cfg.buildEvery > 0 && cfg.vdbMaxAge > 0 && cfg.buildEvery >= cfg.vdbMaxAge {
+		slog.Warn("FLEET_VDB_BUILD_EVERY is not below FLEET_VDB_MAX_AGE: the snapshot will be withheld as stale between builds",
+			"build_every", cfg.buildEvery, "max_age", cfg.vdbMaxAge)
 	}
 
-	var buildEvery time.Duration
-	if v := os.Getenv("FLEET_VDB_BUILD_EVERY"); v != "" {
-		buildEvery, err = time.ParseDuration(v)
-		if err != nil || buildEvery <= 0 {
-			return fmt.Errorf("FLEET_VDB_BUILD_EVERY: want a positive Go duration, got %q", v)
-		}
-		if os.Getenv("FLEET_VDB_FILE") == "" {
-			return errors.New("FLEET_VDB_BUILD_EVERY needs FLEET_VDB_FILE, the file to build")
-		}
-		if maxAge > 0 && buildEvery >= maxAge {
-			slog.Warn("FLEET_VDB_BUILD_EVERY is not below FLEET_VDB_MAX_AGE: the snapshot will be withheld as stale between builds",
-				"build_every", buildEvery, "max_age", maxAge)
-		}
-	}
-
-	st, err := store.Open(env("FLEET_DB", "fleet.db"))
+	st, err := store.Open(cfg.db)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 
 	var served *vdb.File
-	if path := os.Getenv("FLEET_VDB_FILE"); path != "" {
-		served = vdb.NewFile(path, maxAge)
+	if cfg.vdbFile != "" {
+		served = vdb.NewFile(cfg.vdbFile, cfg.vdbMaxAge)
 		if _, info, err := served.Current(); err != nil {
 			// Not fatal: reports still work, and the file may appear later.
-			slog.Warn("no servable vdb snapshot yet", "path", path, "err", err)
+			slog.Warn("no servable vdb snapshot yet", "path", cfg.vdbFile, "err", err)
 		} else {
 			slog.Info("serving vdb snapshot", "generated_at", info.GeneratedAt, "advisories", info.Advisories)
 		}
@@ -112,13 +131,13 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if buildEvery > 0 {
-		go snapshot.Refresh(ctx, os.Getenv("FLEET_VDB_FILE"), buildEvery, buildFromOSV)
+	if cfg.buildEvery > 0 {
+		go snapshot.Refresh(ctx, cfg.vdbFile, cfg.buildEvery, buildFromOSV)
 	}
 
 	srv := &http.Server{
-		Addr:              env("FLEET_LISTEN", ":8080"),
-		Handler:           server.New(cfg, st, served).Handler(),
+		Addr:              cfg.listen,
+		Handler:           server.New(cfg.server, st, served).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -127,7 +146,7 @@ func run() error {
 
 	errc := make(chan error, 1)
 	go func() {
-		slog.Info("listening", "addr", srv.Addr, "vdb", served != nil, "read_api", cfg.ReadToken != "")
+		slog.Info("listening", "addr", srv.Addr, "vdb", served != nil, "read_api", cfg.server.ReadToken != "")
 		errc <- srv.ListenAndServe()
 	}()
 	select {
