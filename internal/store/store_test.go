@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -112,5 +113,52 @@ func TestEachDeviceReadsInIndexOrder(t *testing.T) {
 	if !strings.Contains(p, "SCAN d USING INDEX devices_newest") ||
 		strings.Contains(strings.ReplaceAll(p, "FOR LAST TERM OF ORDER BY", ""), "ORDER BY") {
 		t.Fatalf("the devices are sorted, not read in index order: %s", p)
+	}
+}
+
+func TestRuntimesCountsDevicesAndApps(t *testing.T) {
+	st := open(t)
+	name := func(s string) *string { return &s }
+	for id, d := range map[string]struct {
+		fleet string
+		apps  []report.App
+	}{
+		"1": {"a", []report.App{
+			{Name: name("Slack"), Framework: "electron", Runtimes: map[string]string{"electron": "37.6.0", "node": "22.9.0"}},
+			{Name: name("Discord"), Framework: "electron", Runtimes: map[string]string{"electron": "37.6.0"}},
+			{Name: name("Notes"), Framework: "native"},
+		}},
+		"2": {"b", []report.App{
+			{Name: name("Slack"), Framework: "electron", Runtimes: map[string]string{"electron": "37.6.0"}},
+			{Framework: "electron", Runtimes: map[string]string{"electron": "39.0.0", "o'dd \"key": "1"}},
+		}},
+		"3": {"b", nil},
+	} {
+		r := &report.Report{SchemaVersion: 1, GeneratedAt: 100, FleetID: d.fleet, Apps: d.apps}
+		r.Device.ID = id
+		if _, err := st.Save(context.Background(), r, time.Unix(100, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for fleet, want := range map[string][]Usage{
+		"": {
+			{"electron", "37.6.0", 2, 3, []string{"Discord", "Slack"}},
+			{"electron", "39.0.0", 1, 1, nil},
+			{"node", "22.9.0", 1, 1, []string{"Slack"}},
+			{`o'dd "key`, "1", 1, 1, nil},
+		},
+		"a": {
+			{"electron", "37.6.0", 1, 2, []string{"Discord", "Slack"}},
+			{"node", "22.9.0", 1, 1, []string{"Slack"}},
+		},
+		"nobody": nil,
+	} {
+		got, err := st.Runtimes(context.Background(), fleet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("fleet %q:\n got %+v\nwant %+v", fleet, got, want)
+		}
 	}
 }
