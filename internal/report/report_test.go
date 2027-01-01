@@ -125,3 +125,11 @@ func TestValidateClipsLongFields(t *testing.T) {
 		t.Errorf("runtimes kept %d keys, want only electron", len(r.Apps[0].Runtimes))
 	}
 }
+
+// Spaces around the ID do not count against its length, so they must not be stored either.
+func TestDecodeTrimsTheDeviceID(t *testing.T) {
+	rep, err := Decode(strings.NewReader(strings.Replace(good, `"id":"dev-1"`, `"id":"`+strings.Repeat(" ", 2*maxDeviceLen)+`dev-1 "`, 1)), now)
+	if err != nil || rep.Device.ID != "dev-1" {
+		t.Fatalf("device.id = %.40q, %v; want dev-1", rep.Device.ID, err)
+	}
+}

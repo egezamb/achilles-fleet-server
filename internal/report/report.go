@@ -94,6 +94,9 @@ func (r *Report) Validate(now time.Time) error {
 	if len(id) > maxDeviceLen {
 		return fmt.Errorf("device.id is longer than %d bytes", maxDeviceLen)
 	}
+	// Stored as it was checked: megabytes of spaces around it pass the check, and
+	// " x" would be another device than "x".
+	r.Device.ID = id
 	if len(r.Apps) > maxApps {
 		return fmt.Errorf("%d apps is more than the limit of %d", len(r.Apps), maxApps)
 	}
